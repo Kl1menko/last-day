@@ -1,277 +1,506 @@
+using System;
 using System.Collections.Generic;
 using Front.Core;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace Front.Game
 {
-    /// <summary>Plain prototype interface: orders on the left, the selected unit on the right, the log below it.</summary>
+    /// <summary>The interface. Panels are rebuilt when the game reports a change; looks live in Hud.uss.</summary>
+    [RequireComponent(typeof(UIDocument))]
     public sealed class DuelHud : MonoBehaviour
     {
-        private const float ScreenHeight = 900f;
-        private const float PanelWidth = 290f;
-        private const float Margin = 14f;
+        private static readonly string[] OrderKeyNames = { "Z", "X", "C" };
+        private static readonly Color Light = new Color(0.95f, 0.92f, 0.85f);
 
-        private readonly List<Rect> covered = new List<Rect>();
+        [SerializeField] private StyleSheet styles;
+
         private DuelGame game;
         private BattleView view;
-        private GUIStyle panel, text, warning, title, alarmTitle, button, activeButton, label;
+        private VisualElement root;
+        private VisualElement screen;
+        private VisualElement tooltip;
+        private WorldLabels world;
+        private Label timer;
+        private VisualElement timerFill;
+        private bool helpOpen;
+        private bool helpSeen;
 
-        private static float Scale => Screen.height / ScreenHeight;
-        private static float ScreenWidth => Screen.width / Scale;
+        /// <summary>The game waits while the player reads.</summary>
+        public bool HelpOpen => helpOpen;
 
-        public bool Covers(Vector2 screen)
+        public bool IsPointerOver()
         {
-            var point = new Vector2(screen.x / Scale, (Screen.height - screen.y) / Scale);
-            return covered.Exists(rect => rect.Contains(point));
+            if (root?.panel == null || Mouse.current == null) return false;
+            Vector2 pointer = Mouse.current.position.ReadValue();
+            pointer.y = Screen.height - pointer.y;
+            return root.panel.Pick(RuntimePanelUtils.ScreenToPanel(root.panel, pointer)) != null;
         }
 
-        /// <summary>The project uses linear colour space, and IMGUI does not convert colours by itself.</summary>
-        private static Color Ui(Color color) => color.linear;
-
-        private void Awake()
+        private void OnEnable()
         {
             game = GetComponent<DuelGame>();
             view = GetComponent<BattleView>();
+            root = GetComponent<UIDocument>().rootVisualElement;
+            root.Clear();
+            root.styleSheets.Add(styles);
+            root.AddToClassList("root");
+            root.pickingMode = PickingMode.Ignore;
+
+            world = new WorldLabels(game, view);
+            root.Add(world);
+            screen = Layer("screen");
+            root.Add(screen);
+            tooltip = Box("panel tooltip");
+            tooltip.pickingMode = PickingMode.Ignore;
+            root.Add(tooltip);
+
+            game.Changed += Rebuild;
+            view.Popup += world.ShowPopup;
         }
 
-        private void OnGUI()
+        private void OnDisable()
         {
-            CreateStyles();
-            GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1f));
-            if (Event.current.type == EventType.Repaint) covered.Clear();
+            game.Changed -= Rebuild;
+            view.Popup -= world.ShowPopup;
+        }
 
+        private void Update()
+        {
+            Keyboard keys = Keyboard.current;
+            if (keys == null) return;
+            if (keys.hKey.wasPressedThisFrame) ToggleHelp();
+            else if (helpOpen && keys.escapeKey.wasPressedThisFrame) ToggleHelp();
+        }
+
+        private void LateUpdate()
+        {
+            if (game.State == null) return;
+            world.style.display = game.Phase == Phase.Handover ? DisplayStyle.None : DisplayStyle.Flex;
+            world.Refresh();
+            RefreshTimer();
+            RefreshTooltip();
+        }
+
+        private void ToggleHelp()
+        {
+            helpOpen = !helpOpen;
+            helpSeen = true;
+            Rebuild();
+        }
+
+        private void Rebuild()
+        {
+            screen.Clear();
+            timer = null;
             switch (game.Phase)
             {
                 case Phase.Handover:
-                    DrawHandover();
+                    BuildHandover();
                     break;
                 case Phase.Planning:
-                    DrawUnitLabels();
-                    DrawHeader($"Хід {game.State.Turn} з {Rules.TurnLimit}   ·   {Timer()}   ·   Накази: {game.Plan.Orders.Count} з {Rules.OrdersPerTurn}",
-                        game.SecondsLeft < 10f);
-                    DrawOrders();
-                    DrawSelected();
+                    BuildTopBar();
+                    BuildUnits();
+                    BuildActions();
+                    BuildReady();
+                    BuildCameraButtons();
+                    BuildLog("Що сталося минулого ходу");
                     break;
                 case Phase.Replay:
-                    DrawUnitLabels();
-                    DrawHeader(game.ReplayStep == null ? "Виконання" : Texts.Name(game.ReplayStep.Value), false);
-                    DrawLog(Margin);
-                    if (Button(new Rect(ScreenWidth - 200f - Margin, ScreenHeight - 60f, 200f, 46f), "Пропустити", false)) game.SkipReplay();
+                    BuildSteps();
+                    BuildLog("Хід бою");
+                    BuildCameraButtons();
+                    screen.Add(Button("primary corner", "Пропустити", "Space", game.SkipReplay));
                     break;
                 case Phase.GameOver:
-                    DrawUnitLabels();
-                    DrawLog(Margin);
-                    DrawGameOver();
+                    BuildGameOver();
+                    BuildLog("Останній хід");
+                    BuildCameraButtons();
                     break;
             }
+            if (helpOpen) BuildHelp();
         }
 
-        private string Timer()
+        // Screens
+
+        private void BuildHandover()
         {
-            int seconds = Mathf.CeilToInt(game.SecondsLeft);
-            return $"{seconds / 60}:{seconds % 60:00}";
+            VisualElement cover = Box("cover");
+            VisualElement card = Box("panel card " + SideClass(game.Player));
+            card.Add(new Icon(IconKind.CommandPost, Light, game.Player));
+            card.Add(Text("card-title", Texts.Name(game.Player)));
+            card.Add(Text("card-subtitle", $"Хід {game.State.Turn} з {Rules.TurnLimit}"));
+            card.Add(Text("body", game.CanReplay
+                ? "Передайте компʼютер цьому гравцеві. Спершу він побачить, як зіткнулися плани, а потім складе новий."
+                : "Передайте компʼютер цьому гравцеві. Інший хай не дивиться на екран."));
+            card.Add(Button("primary", "Я на місці", "Enter", game.TakeSeat));
+            VisualElement row = Box("row");
+            if (game.CanReturnToPlan) row.Add(Button("quiet", "Назад до плану", null, game.ReturnToPlan));
+            row.Add(Button("quiet", game.OpenMap ? "Туман війни: вимк." : "Туман війни: увімк.", null, () => game.OpenMap = !game.OpenMap));
+            row.Add(Button("quiet", "Як грати", "H", ToggleHelp));
+            card.Add(row);
+            cover.Add(card);
+            screen.Add(cover);
         }
 
-        private void DrawHeader(string caption, bool alarm)
+        private void BuildTopBar()
         {
-            Rect rect = Panel(new Rect(ScreenWidth / 2f - 240f, Margin, 480f, 44f));
-            GUI.Label(rect, caption, alarm ? alarmTitle : title);
+            VisualElement column = Box("top");
+            column.pickingMode = PickingMode.Ignore;
+            VisualElement bar = Box("panel topbar");
+
+            VisualElement turn = Box("stat");
+            turn.Add(Text("caption", "Хід"));
+            turn.Add(Text("value", $"{game.State.Turn} / {Rules.TurnLimit}"));
+            bar.Add(turn);
+
+            VisualElement time = Box("stat timer");
+            timer = Text("value", "");
+            time.Add(timer);
+            VisualElement track = Box("timer-track");
+            timerFill = Box("timer-fill");
+            track.Add(timerFill);
+            time.Add(track);
+            bar.Add(time);
+
+            VisualElement orders = Box("stat");
+            orders.Add(Text("caption", "Накази"));
+            VisualElement pips = Box("row");
+            for (int i = 0; i < Rules.OrdersPerTurn; i++) pips.Add(Box(i < game.Plan.Orders.Count ? "pip pip-used" : "pip"));
+            orders.Add(pips);
+            bar.Add(orders);
+            column.Add(bar);
+
+            Label hint = Text(game.Problem != null ? "hint hint-problem" : "hint", game.Problem ?? Hint());
+            column.Add(hint);
+            screen.Add(column);
+            RefreshTimer();
         }
 
-        private void DrawHandover()
+        private string Hint()
         {
-            GUI.color = Ui(Palette.Earth);
-            GUI.DrawTexture(new Rect(0f, 0f, ScreenWidth, ScreenHeight), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-
-            Rect rect = Panel(new Rect(ScreenWidth / 2f - 260f, 280f, 520f, 300f));
-            GUI.Label(new Rect(rect.x, rect.y + 24f, rect.width, 40f), $"Хід {game.State.Turn} · {Texts.Name(game.Player)}", title);
-            GUI.Label(new Rect(rect.x + 30f, rect.y + 76f, rect.width - 60f, 60f),
-                "Передайте компʼютер цьому гравцеві. Інший хай не дивиться на екран.", text);
-            if (Button(new Rect(rect.x + 130f, rect.y + 150f, 260f, 52f), "Я на місці", false)) game.TakeSeat();
-            if (Button(new Rect(rect.x + 130f, rect.y + 220f, 260f, 40f),
-                game.OpenMap ? "Туман війни: вимкнено" : "Туман війни: увімкнено", false))
-            {
-                game.OpenMap = !game.OpenMap;
-            }
-        }
-
-        private void DrawOrders()
-        {
-            List<Unit> units = game.State.Units.FindAll(u => u.Side == game.Player && u.IsAlive);
-            float height = 60f + units.Count * 48f + (game.CanReplay ? 112f : 66f);
-            Rect rect = Panel(new Rect(Margin, Margin, PanelWidth, height));
-            GUI.Label(new Rect(rect.x, rect.y + 8f, rect.width, 36f), Texts.Name(game.Player), title);
-
-            float y = rect.y + 52f;
-            foreach (Unit unit in units)
-            {
-                if (Button(new Rect(rect.x + 12f, y, rect.width - 24f, 42f), $"{Texts.Name(unit.Type)} · {DescribeOrder(unit)}", unit == game.Selected))
-                {
-                    game.Select(unit == game.Selected ? null : unit);
-                }
-                y += 48f;
-            }
-
-            if (Button(new Rect(rect.x + 12f, y + 6f, rect.width - 24f, 48f), "Готово", false))
-            {
-                game.Ready();
-                return;
-            }
-            if (game.CanReplay && Button(new Rect(rect.x + 12f, y + 62f, rect.width - 24f, 38f), "Показати хід ще раз", false))
-            {
-                game.StartReplay();
-            }
-        }
-
-        private string DescribeOrder(Unit unit)
-        {
-            if (game.Plan.TryGet(unit.Id, out Order order))
-            {
-                string warning = game.Plan.EndangersAllies(order) ? " (зачепить своїх!)" : "";
-                string name = order.Type == OrderType.Spot ? "підсвічує" : order.Type == OrderType.Fire ? "вогонь" : Texts.Name(order.Type, unit.Type).ToLower();
-                return $"{name} {Texts.Name(order.Target)}{warning}";
-            }
-            if (unit.Ambush != null) return $"у засідці {Texts.Name(unit.Ambush.Value)}";
-            return unit.PinnedOnTurn == game.State.Turn ? "притиснута" : "без наказу";
-        }
-
-        private void DrawSelected()
-        {
-            float x = ScreenWidth - PanelWidth - Margin;
+            int left = Rules.OrdersPerTurn - game.Plan.Orders.Count;
             Unit unit = game.Selected;
             if (unit == null)
             {
-                Rect help = Panel(new Rect(x, Margin, PanelWidth, 150f));
-                GUI.Label(new Rect(help.x + 14f, help.y + 10f, help.width - 28f, 130f),
-                    "Клацніть свій юніт, потім клітинку: порожня означає рух, ворог означає постріл.\nПравий клік скасовує наказ.", text);
-                DrawLog(190f);
+                if (left == 0) return "Усі накази віддано. Перевірте план і тисніть «Готово»";
+                return game.Plan.Orders.Count == 0 ? "Оберіть юніт: на карті або зліва" : $"Залишилося наказів: {left}. Оберіть наступний юніт";
+            }
+            if (game.OrdersSpent(unit)) return Texts.Explain(OrderError.TooManyOrders);
+            switch (game.Mode)
+            {
+                case OrderType.Fire: return "Оберіть ціль серед червоних клітинок";
+                case OrderType.Ambush: return "Оберіть клітинку, де чекати ворога";
+                case OrderType.Move: return "Оберіть зелену клітинку для руху";
+            }
+            switch (unit.Type)
+            {
+                case UnitType.Drone: return "Оберіть жовту клітинку: дрон прилетить і підсвітить її";
+                case UnitType.Howitzer: return "Зелені клітинки — рух, червоні — удар";
+                case UnitType.CommandPost: return "Оберіть зелену клітинку. Під час переїзду КП побачить ворог";
+                default: return "Зелені клітинки — рух, червоні — постріл по ворогу";
+            }
+        }
+
+        private void BuildUnits()
+        {
+            VisualElement list = Box("panel units " + SideClass(game.Player));
+            list.Add(Text("panel-title", Texts.Name(game.Player)));
+            List<Unit> units = game.OwnUnits();
+            for (int i = 0; i < units.Count; i++)
+            {
+                Unit unit = units[i];
+                bool ordered = game.Plan.TryGet(unit.Id, out Order order);
+                VisualElement card = Button("unit", null, null, () => game.Select(unit == game.Selected ? null : unit));
+                card.EnableInClassList("unit-selected", unit == game.Selected);
+                card.EnableInClassList("unit-ordered", ordered);
+                card.Add(new Icon(Icon.Of(unit.Type), Light, unit.Side));
+
+                VisualElement lines = Box("unit-lines");
+                lines.pickingMode = PickingMode.Ignore;
+                VisualElement name = Box("row");
+                name.pickingMode = PickingMode.Ignore;
+                name.Add(Text("unit-name", Texts.Name(unit.Type)));
+                if (unit.Health == Health.Damaged) name.Add(Text("tag tag-bad", "пошкоджено"));
+                if (unit.PinnedOnTurn == game.State.Turn) name.Add(Text("tag tag-bad", "притиснута"));
+                lines.Add(name);
+                lines.Add(OrderLine(unit, ordered, order));
+                card.Add(lines);
+
+                if (ordered)
+                {
+                    VisualElement cancel = Button("cancel", null, null, () => game.CancelOrder(unit));
+                    cancel.Add(new Icon(IconKind.Cancel, Light));
+                    card.Add(cancel);
+                }
+                else
+                {
+                    card.Add(Text("key", (i + 1).ToString()));
+                }
+                list.Add(card);
+            }
+            screen.Add(list);
+        }
+
+        private Label OrderLine(Unit unit, bool ordered, Order order)
+        {
+            if (!ordered)
+            {
+                return unit.Ambush == null
+                    ? Text("unit-order", "без наказу")
+                    : Text("unit-order order-Ambush", $"у засідці на {Texts.Name(unit.Ambush.Value)}");
+            }
+            if (game.Plan.EndangersAllies(order)) return Text("unit-order order-danger", $"{Texts.Name(order.Type, unit.Type)} {Texts.Name(order.Target)} · зачепить своїх");
+            return Text($"unit-order order-{order.Type}", $"{Texts.Name(order.Type, unit.Type)} → {Texts.Name(order.Target)}");
+        }
+
+        private void BuildActions()
+        {
+            Unit unit = game.Selected;
+            if (unit == null) return;
+            VisualElement bar = Box("panel actions");
+            VisualElement about = Box("about");
+            about.Add(Text("unit-name", Texts.Name(unit.Type)));
+            about.Add(Text("body", Texts.Hint(unit.Type)));
+            bar.Add(about);
+
+            List<OrderType> types = DuelGame.OrderTypes(unit.Type);
+            for (int i = 0; i < types.Count; i++)
+            {
+                OrderType type = types[i];
+                VisualElement action = Button($"action action-{type}", null, null, () => game.SetMode(type));
+                action.EnableInClassList("action-active", game.Mode == type || types.Count == 1);
+                action.SetEnabled(!game.OrdersSpent(unit) && !(type == OrderType.Move && unit.PinnedOnTurn == game.State.Turn));
+                action.Add(new Icon(Icon.Of(type), Palette.Of(Palette.HighlightOf(type))));
+                action.Add(Text("action-name", Texts.Name(type, unit.Type)));
+                action.Add(Text("action-note", Texts.Explain(type, unit.Type)));
+                action.Add(Text("key key-corner", OrderKeyNames[i]));
+                bar.Add(action);
+            }
+            screen.Add(bar);
+        }
+
+        private void BuildReady()
+        {
+            int left = Rules.OrdersPerTurn - game.Plan.Orders.Count;
+            VisualElement ready = Button("primary corner ready", "Готово", "Enter", game.Ready);
+            ready.EnableInClassList("ready-full", left == 0);
+            ready.Add(Text("ready-note", left == 0 ? "план складено" : $"ще можна віддати: {left}"));
+            screen.Add(ready);
+        }
+
+        private void BuildCameraButtons()
+        {
+            VisualElement tools = Box("panel tools");
+            tools.Add(Tool(IconKind.TurnLeft, "Повернути (Q)", () => game.Rig.Rotate(45f)));
+            tools.Add(Tool(IconKind.TurnRight, "Повернути (E)", () => game.Rig.Rotate(-45f)));
+            tools.Add(Tool(IconKind.Plus, "Ближче (коліщатко)", () => game.Rig.Zoom(0.8f)));
+            tools.Add(Tool(IconKind.Minus, "Далі (коліщатко)", () => game.Rig.Zoom(1.25f)));
+            tools.Add(Tool(IconKind.TopView, "Вид згори (T)", game.Rig.ToggleTopView));
+            tools.Add(Tool(IconKind.Home, "Початковий вигляд (V)", game.Rig.ResetView));
+            if (game.Phase == Phase.Planning && game.CanReplay) tools.Add(Button("tool-text", "Повтор ходу", null, game.StartReplay));
+            tools.Add(Button("tool-text", helpSeen ? "?" : "Як грати", null, ToggleHelp));
+            screen.Add(tools);
+        }
+
+        private void BuildSteps()
+        {
+            VisualElement column = Box("top");
+            column.pickingMode = PickingMode.Ignore;
+            VisualElement bar = Box("panel topbar");
+            foreach (TurnStep step in Enum.GetValues(typeof(TurnStep)))
+            {
+                // Nothing in the prototype acts on this step yet.
+                if (step == TurnStep.SmokeAndEw) continue;
+                string state = step == game.ReplayStep ? "step step-now" : step < game.ReplayStep ? "step step-done" : "step";
+                bar.Add(Text(state, Texts.Name(step)));
+            }
+            column.Add(bar);
+            screen.Add(column);
+        }
+
+        private void BuildLog(string title)
+        {
+            if (game.Log.Count == 0) return;
+            VisualElement panel = Box("panel log");
+            panel.Add(Text("panel-title", title));
+            foreach (DuelGame.LogLine line in game.Log) panel.Add(Text($"log-line log-{line.Tone}", line.Text));
+            screen.Add(panel);
+        }
+
+        private void BuildGameOver()
+        {
+            Outcome outcome = game.State.Outcome;
+            VisualElement card = Box("panel result");
+            if (outcome != Outcome.Draw)
+            {
+                Side winner = outcome == Outcome.WinA ? Side.A : Side.B;
+                card.AddToClassList(SideClass(winner));
+                card.Add(new Icon(IconKind.CommandPost, Light, winner));
+                card.Add(Text("card-title", $"Перемога: {Texts.Name(winner)}"));
+            }
+            else
+            {
+                card.Add(Text("card-title", "Нічия"));
+            }
+            bool postLost = game.State.Units.Exists(u => u.Type == UnitType.CommandPost && !u.IsAlive);
+            card.Add(Text("card-subtitle", postLost ? "Знищено командний пункт" : "Ходи скінчилися, рахуємо втрати"));
+            card.Add(Text("body", $"Втрачено юнітів: {Texts.Name(Side.A)} {game.State.Losses(Side.A)}, {Texts.Name(Side.B)} {game.State.Losses(Side.B)}"));
+            card.Add(Button("primary", "Ще один матч", null, game.StartMatch));
+            card.Add(Button("quiet", "Повтор останнього ходу", null, game.StartReplay));
+            screen.Add(card);
+        }
+
+        private void BuildHelp()
+        {
+            VisualElement cover = Box("cover cover-clear");
+            VisualElement card = Box("panel card help");
+            card.Add(Text("card-title", "Як грати"));
+            card.Add(Text("body", "Обидва гравці складають план наосліп, потім усе виконується одночасно. Мета: знищити ворожий командний пункт."));
+            HelpRow(card, "Клік", "обрати юніт, потім клітинку для наказу");
+            HelpRow(card, "Правий клік", "скасувати наказ або вибір");
+            HelpRow(card, "1–7, Tab", "обрати юніт або наступний без наказу");
+            HelpRow(card, "Z  X  C", "рух, постріл, засідка");
+            HelpRow(card, "Backspace, Esc", "скасувати наказ, зняти вибір");
+            HelpRow(card, "Тягнути правою, Q  E", "крутити й нахиляти карту");
+            HelpRow(card, "Тягнути лівою, W A S D", "пересувати карту");
+            HelpRow(card, "Коліщатко", "ближче або далі");
+            HelpRow(card, "T,  V", "вид згори, початковий вигляд");
+            card.Add(Text("body", "Комбо: підсвітіть клітинку дроном і вдарте по ній гаубицею. Снаряд упаде того ж ходу."));
+            card.Add(Button("primary", "Зрозуміло", "Esc", ToggleHelp));
+            cover.Add(card);
+            screen.Add(cover);
+        }
+
+        private static void HelpRow(VisualElement parent, string keys, string action)
+        {
+            VisualElement row = Box("help-row");
+            row.Add(Text("help-keys", keys));
+            row.Add(Text("help-action", action));
+            parent.Add(row);
+        }
+
+        // Live parts
+
+        private void RefreshTimer()
+        {
+            if (timer == null) return;
+            int seconds = Mathf.CeilToInt(game.SecondsLeft);
+            string caption = $"{seconds / 60}:{seconds % 60:00}";
+            if (timer.text != caption) timer.text = caption;
+            timer.EnableInClassList("alarm", seconds <= 10);
+            timerFill.EnableInClassList("timer-fill-alarm", seconds <= 10);
+            timerFill.style.width = Length.Percent(100f * game.SecondsLeft / game.PlanningSeconds);
+        }
+
+        private Cell? tooltipCell;
+        private Unit tooltipSelected;
+        private OrderType? tooltipMode;
+
+        private void RefreshTooltip()
+        {
+            bool shown = game.Phase == Phase.Planning && game.Hovered != null && !helpOpen;
+            tooltip.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!shown)
+            {
+                tooltipCell = null;
                 return;
             }
 
-            var types = new List<OrderType>();
-            if (unit.Type == UnitType.Drone) types.Add(OrderType.Spot);
-            else types.Add(OrderType.Move);
-            if (Rules.HasDirectFire(unit.Type) || unit.Type == UnitType.Howitzer) types.Add(OrderType.Fire);
-            if (Rules.HasDirectFire(unit.Type)) types.Add(OrderType.Ambush);
-            bool hasOrder = game.Plan.TryGet(unit.Id, out _);
+            Vector2 pointer = Mouse.current.position.ReadValue();
+            pointer.y = Screen.height - pointer.y;
+            Vector2 at = RuntimePanelUtils.ScreenToPanel(root.panel, pointer);
+            float width = tooltip.layout.width, height = tooltip.layout.height;
+            bool flipX = at.x + width + 30f > root.layout.width, flipY = at.y + height + 30f > root.layout.height;
+            tooltip.style.left = flipX ? at.x - width - 16f : at.x + 22f;
+            tooltip.style.top = flipY ? at.y - height - 16f : at.y + 18f;
 
-            float height = 150f + (types.Count + (hasOrder ? 1 : 0)) * 48f + (game.Message != null ? 60f : 0f);
-            Rect rect = Panel(new Rect(x, Margin, PanelWidth, height));
-            string state = unit.Health == Health.Damaged ? " · пошкоджено" : "";
-            GUI.Label(new Rect(rect.x, rect.y + 8f, rect.width, 36f), Texts.Name(unit.Type) + state, title);
-            GUI.Label(new Rect(rect.x + 14f, rect.y + 48f, rect.width - 28f, 90f), Texts.Hint(unit.Type), text);
-
-            float y = rect.y + 142f;
-            foreach (OrderType type in types)
-            {
-                if (Button(new Rect(rect.x + 12f, y, rect.width - 24f, 42f), Texts.Name(type, unit.Type), game.Mode == type)) game.SetMode(type);
-                y += 48f;
-            }
-            if (hasOrder)
-            {
-                if (Button(new Rect(rect.x + 12f, y, rect.width - 24f, 42f), "Скасувати наказ", false)) game.CancelOrder(unit);
-                y += 48f;
-            }
-            if (game.Message != null)
-            {
-                GUI.Label(new Rect(rect.x + 14f, y, rect.width - 28f, 56f), game.Message, warning);
-            }
+            if (tooltipCell == game.Hovered && tooltipSelected == game.Selected && tooltipMode == game.Mode) return;
+            tooltipCell = game.Hovered;
+            tooltipSelected = game.Selected;
+            tooltipMode = game.Mode;
+            FillTooltip(game.Hovered.Value);
         }
 
-        private void DrawLog(float top)
+        private void FillTooltip(Cell cell)
         {
-            if (game.Log.Count == 0) return;
-            string lines = string.Join("\n", game.Log);
-            float height = text.CalcHeight(new GUIContent(lines), PanelWidth - 28f) + 24f;
-            Rect rect = Panel(new Rect(ScreenWidth - PanelWidth - Margin, top, PanelWidth, height));
-            GUI.Label(new Rect(rect.x + 14f, rect.y + 12f, rect.width - 28f, rect.height - 24f), lines, text);
-        }
-
-        private void DrawGameOver()
-        {
-            Outcome outcome = game.State.Outcome;
-            string result = outcome == Outcome.Draw ? "Нічия" : $"Перемога: {Texts.Name(outcome == Outcome.WinA ? Side.A : Side.B)}";
-            Rect rect = Panel(new Rect(Margin, Margin, PanelWidth, 230f));
-            GUI.Label(new Rect(rect.x, rect.y + 12f, rect.width, 40f), result, title);
-            GUI.Label(new Rect(rect.x + 14f, rect.y + 58f, rect.width - 28f, 50f),
-                $"Втрати: {Texts.Name(Side.A)} {game.State.Losses(Side.A)}, {Texts.Name(Side.B)} {game.State.Losses(Side.B)}", text);
-            if (Button(new Rect(rect.x + 12f, rect.y + 116f, rect.width - 24f, 46f), "Ще один матч", false)) game.StartMatch();
-            else if (Button(new Rect(rect.x + 12f, rect.y + 170f, rect.width - 24f, 42f), "Показати хід ще раз", false)) game.StartReplay();
-        }
-
-        private void DrawUnitLabels()
-        {
-            foreach (Unit unit in view.Shown.Units)
+            tooltip.Clear();
+            Order? order = game.OrderAt(cell);
+            if (order != null)
             {
-                if (!unit.IsAlive || !view.IsVisible(unit)) continue;
-                string mark = unit.Side == Side.A ? "■ " : "◆ ";
-                string health = unit.Health == Health.Damaged ? " !" : "";
-                WorldLabel(unit.Position, mark + Texts.Name(unit.Type) + health, Palette.Of(unit.Side), unit.IsGround ? 0f : -20f);
+                bool dangerous = game.Plan.EndangersAllies(order.Value);
+                string name = Texts.Name(order.Value.Type, game.Selected.Type);
+                tooltip.Add(Text(dangerous ? "tooltip-order order-danger" : $"tooltip-order order-{order.Value.Type}",
+                    dangerous ? $"{name}: зачепить своїх!" : name));
+                string note = Consequence(order.Value);
+                if (note != null) tooltip.Add(Text("body", note));
             }
 
-            if (game.Phase != Phase.Planning || view.Viewer == null) return;
-            foreach (KeyValuePair<int, DuelGame.Memory> memory in game.Memories)
+            Board board = game.State.Board;
+            tooltip.Add(Text("tooltip-title", $"{Texts.Name(cell)} · {Texts.Name(board[cell])}"));
+            tooltip.Add(Text("body", Texts.Explain(board[cell])));
+            foreach (Unit unit in game.State.Units)
             {
-                Unit unit = game.State.Find(memory.Key);
-                if (view.IsVisible(unit)) continue;
-                WorldLabel(memory.Value.Cell, $"{Texts.Name(unit.Type)}? хід {memory.Value.Turn}", Palette.Fog, 0f);
+                if (unit.Position != cell || !unit.IsAlive || !view.IsVisible(unit)) continue;
+                string side = unit.Side == game.Player ? "" : " ворога";
+                string health = unit.Health == Health.Damaged ? ", пошкоджено" : "";
+                tooltip.Add(Text(unit.Side == game.Player ? "tooltip-unit" : "tooltip-unit order-Fire", $"{Texts.Name(unit.Type)}{side}{health}"));
             }
+            if (!view.IsVisible(cell)) tooltip.Add(Text("body fog-note", "Туман: ворога тут не видно"));
         }
 
-        private void WorldLabel(Cell cell, string caption, Color color, float offset)
+        private string Consequence(Order order)
         {
-            Vector3 point = Camera.main.WorldToScreenPoint(BattleView.Center(cell));
-            if (point.z < 0f) return;
-            Vector2 size = label.CalcSize(new GUIContent(caption));
-            var rect = new Rect(point.x / Scale - size.x / 2f, (Screen.height - point.y) / Scale + 10f + offset, size.x, size.y);
-            GUI.color = new Color(0f, 0f, 0f, 0.65f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            GUI.contentColor = Ui(Color.Lerp(color, Color.white, 0.45f));
-            GUI.Label(rect, caption, label);
-            GUI.contentColor = Color.white;
-        }
-
-        private Rect Panel(Rect rect)
-        {
-            if (Event.current.type == EventType.Repaint) covered.Add(rect);
-            GUI.color = Ui(Palette.Paper);
-            GUI.Box(rect, GUIContent.none, panel);
-            GUI.color = Color.white;
-            return rect;
-        }
-
-        private bool Button(Rect rect, string caption, bool active)
-        {
-            if (Event.current.type == EventType.Repaint) covered.Add(rect);
-            GUI.backgroundColor = active ? Ui(Palette.Amber) : Ui(Palette.Swamp);
-            bool clicked = GUI.Button(rect, caption, active ? activeButton : button);
-            GUI.backgroundColor = Color.white;
-            return clicked;
-        }
-
-        private void CreateStyles()
-        {
-            if (panel != null) return;
-            Texture2D white = Texture2D.whiteTexture;
-            panel = new GUIStyle { normal = { background = white } };
-            text = new GUIStyle { fontSize = 16, wordWrap = true, normal = { textColor = Ui(Palette.Earth) } };
-            title = new GUIStyle(text) { fontSize = 20, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = false };
-            Color red = Ui(Color.Lerp(Palette.Heat, Color.black, 0.3f));
-            warning = new GUIStyle(text) { normal = { textColor = red } };
-            alarmTitle = new GUIStyle(title) { normal = { textColor = red } };
-            label = new GUIStyle { fontSize = 15, padding = new RectOffset(4, 4, 1, 1), normal = { textColor = Color.white } };
-            button = new GUIStyle
+            if (order.Type == OrderType.Ambush) return "Вистрілить у першого ворога, який сюди зайде, і зупинить його";
+            if (order.Type != OrderType.Fire) return null;
+            if (game.Selected.Type != UnitType.Howitzer) return "Вистрілить після руху. Хто встигне відʼїхати, той уціліє";
+            foreach (Order other in game.Plan.Orders)
             {
-                fontSize = 16,
-                alignment = TextAnchor.MiddleCenter,
-                wordWrap = true,
-                normal = { background = white, textColor = Ui(Palette.Paper) },
-                hover = { background = white, textColor = Color.white },
-                active = { background = white, textColor = Ui(Palette.Amber) }
-            };
-            activeButton = new GUIStyle(button) { fontStyle = FontStyle.Bold, normal = { background = white, textColor = Ui(Palette.Earth) } };
+                if (other.Type == OrderType.Spot && other.Target == order.Target) return "Дрон підсвічує ціль: снаряд упаде цього ж ходу";
+            }
+            return "Снаряд упаде наступного ходу. Підсвітіть клітинку дроном, щоб упав одразу";
+        }
+
+        // Elements
+
+        private static string SideClass(Side side) => side == Side.A ? "side-a" : "side-b";
+
+        private static VisualElement Layer(string className)
+        {
+            VisualElement layer = Box(className);
+            layer.pickingMode = PickingMode.Ignore;
+            return layer;
+        }
+
+        private static VisualElement Box(string classes) => WithClasses(new VisualElement(), classes);
+
+        private static Label Text(string classes, string text) =>
+            WithClasses(new Label(text) { pickingMode = PickingMode.Ignore }, classes);
+
+        private static T WithClasses<T>(T element, string classes) where T : VisualElement
+        {
+            foreach (string name in classes.Split(' ')) element.AddToClassList(name);
+            return element;
+        }
+
+        private static VisualElement Tool(IconKind icon, string hint, Action action)
+        {
+            VisualElement tool = Button("tool", null, null, action);
+            tool.Add(new Icon(icon, Light));
+            Label label = Text("tool-hint", hint);
+            tool.Add(label);
+            return tool;
+        }
+
+        /// <summary>Buttons take no keyboard focus: Enter, Space and Tab belong to the game.</summary>
+        private static VisualElement Button(string classes, string caption, string key, Action action)
+        {
+            var button = WithClasses(new VisualElement { focusable = false }, "button " + classes);
+            if (caption != null) button.Add(Text("button-text", caption));
+            if (key != null) button.Add(Text("key", key));
+            button.AddManipulator(new Clickable(action));
+            return button;
         }
     }
 }

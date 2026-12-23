@@ -1,4 +1,5 @@
 using Front.Core;
+using Terrain = Front.Core.Terrain;
 
 namespace Front.Game
 {
@@ -23,9 +24,50 @@ namespace Front.Game
             switch (type)
             {
                 case OrderType.Move: return "Рух";
-                case OrderType.Fire: return unit == UnitType.Howitzer ? "Удар по клітинці" : "Постріл";
+                case OrderType.Fire: return unit == UnitType.Howitzer ? "Удар" : "Постріл";
                 case OrderType.Ambush: return "Засідка";
-                default: return "Летіти й підсвітити";
+                default: return "Розвідка";
+            }
+        }
+
+        public static string Explain(OrderType type, UnitType unit)
+        {
+            switch (type)
+            {
+                case OrderType.Move: return "Переїхати в клітинку";
+                case OrderType.Fire: return unit == UnitType.Howitzer ? "Снаряд по клітинці" : "Стріляти після руху всіх";
+                case OrderType.Ambush: return "Стояти й чекати ворога";
+                default: return "Прилетіти й підсвітити";
+            }
+        }
+
+        public static string Name(Terrain terrain)
+        {
+            switch (terrain)
+            {
+                case Terrain.Hill: return "Висота";
+                case Terrain.Forest: return "Ліс";
+                case Terrain.City: return "Місто";
+                case Terrain.Ruins: return "Руїни";
+                case Terrain.River: return "Річка";
+                case Terrain.Bridge: return "Міст";
+                case Terrain.Road: return "Дорога";
+                default: return "Поле";
+            }
+        }
+
+        public static string Explain(Terrain terrain)
+        {
+            switch (terrain)
+            {
+                case Terrain.Hill: return "+2 до огляду, танк стріляє поверх лісу";
+                case Terrain.Forest: return "Ховає піхоту, зупиняє прямий постріл. Танк не проїде";
+                case Terrain.City: return "Захищає піхоту від одного влучання. Танк тут вразливий";
+                case Terrain.Ruins: return "Захисту вже не дає";
+                case Terrain.River: return "Прохідна лише мостом";
+                case Terrain.Bridge: return "Переправа. Для техніки рахується як дорога";
+                case Terrain.Road: return "+1 клітинка руху техніці, якщо весь шлях дорогою";
+                default: return "Відкрита місцевість без захисту";
             }
         }
 
@@ -33,11 +75,11 @@ namespace Front.Game
         {
             switch (step)
             {
-                case TurnStep.SmokeAndEw: return "1. Дим і РЕБ";
-                case TurnStep.Recon: return "2. Розвідка";
-                case TurnStep.Movement: return "3. Рух";
-                case TurnStep.DirectFire: return "4. Постріли";
-                default: return "5. Артилерія";
+                case TurnStep.SmokeAndEw: return "Дим і РЕБ";
+                case TurnStep.Recon: return "Розвідка";
+                case TurnStep.Movement: return "Рух";
+                case TurnStep.DirectFire: return "Постріли";
+                default: return "Артилерія";
             }
         }
 
@@ -59,7 +101,7 @@ namespace Front.Game
         {
             switch (error)
             {
-                case OrderError.TooManyOrders: return $"Уже віддано {Rules.OrdersPerTurn} накази. Скасуйте один правим кліком";
+                case OrderError.TooManyOrders: return $"Уже віддано {Rules.OrdersPerTurn} накази. Щоб додати новий, скасуйте один";
                 case OrderError.UnitPinned: return "Піхота притиснута вогнем і цього ходу не рухається";
                 case OrderError.AllyInTheWay: return "На шляху або в цій клітинці буде свій юніт";
                 case OrderError.OutOfReach: return "Туди не дістати";

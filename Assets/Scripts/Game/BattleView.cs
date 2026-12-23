@@ -7,30 +7,31 @@ using Terrain = Front.Core.Terrain;
 
 namespace Front.Game
 {
-    /// <summary>Shows the board and units as plain shapes and plays back turn events. It never decides the battle.</summary>
+    public enum Tone { Neutral, Good, Bad }
+
+    /// <summary>Shows the board and units and plays back turn events. It never decides the battle.</summary>
     public sealed class BattleView : MonoBehaviour
     {
         private const float MoveTime = 0.35f;
-        private const float ShotTime = 0.4f;
-        private const float ExplosionTime = 0.5f;
-        private const float StepPause = 0.25f;
+        private const float ShotTime = 0.45f;
+        private const float ExplosionTime = 0.55f;
+        private const float StepPause = 0.3f;
 
         [SerializeField] private Material material;
+        [SerializeField] private Material overlayMaterial;
 
-        private sealed class UnitModel
-        {
-            public GameObject Root;
-            public Renderer[] Renderers;
-            public Health ShownHealth;
-        }
-
-        private readonly Dictionary<Color, Material> materials = new Dictionary<Color, Material>();
         private readonly Dictionary<int, UnitModel> models = new Dictionary<int, UnitModel>();
-        private Renderer[,] tiles;
-        private GameObject[,] decorations;
-        private Terrain[,] shownTerrain;
-        private Transform markers;
-        private Transform effects;
+        private ModelKit kit;
+        private BoardView board;
+        private OrderMarkers effects;
+        private Transform effectsRoot;
+        private bool instant;
+
+        /// <summary>A short text over the board during playback: "пошкоджено", "знищено".</summary>
+        public event Action<Vector3, string, Tone> Popup;
+
+        public OrderMarkers Plan { get; private set; }
+        public OrderMarkers Preview { get; private set; }
 
         /// <summary>The state on screen: the current one, or the replayed one during playback.</summary>
         public GameState Shown { get; private set; }
@@ -38,128 +39,75 @@ namespace Front.Game
         /// <summary>Whose eyes the board is shown through. Null shows everything.</summary>
         public Side? Viewer { get; private set; }
 
-        public static Vector3 Center(Cell cell) => new Vector3(cell.X + 0.5f, 0f, cell.Y + 0.5f);
-
         public bool IsVisible(Unit unit) => Viewer == null || Vision.CanSee(Shown, Viewer.Value, unit);
 
-        private bool IsVisible(Cell cell) => Viewer == null || Vision.CanSee(Shown, Viewer.Value, cell);
+        public bool IsVisible(Cell cell) => Viewer == null || Vision.CanSee(Shown, Viewer.Value, cell);
+
+        public Vector3 PositionOf(Unit unit) => models[unit.Id].Root.position;
 
         public void Build(GameState state)
         {
-            for (int i = transform.childCount - 1; i >= 0; i--) Destroy(transform.GetChild(i).gameObject);
+            kit = kit ?? new ModelKit(material, overlayMaterial);
+            foreach (Transform child in transform) Destroy(child.gameObject);
             models.Clear();
-            markers = NewGroup("Markers");
-            effects = NewGroup("Effects");
-
-            Transform board = NewGroup("Board");
-            tiles = new Renderer[state.Board.Width, state.Board.Height];
-            decorations = new GameObject[state.Board.Width, state.Board.Height];
-            shownTerrain = new Terrain[state.Board.Width, state.Board.Height];
-            for (int y = 0; y < state.Board.Height; y++)
-            {
-                for (int x = 0; x < state.Board.Width; x++)
-                {
-                    var cell = new Cell(x, y);
-                    float height = GroundHeight(state.Board[cell]);
-                    GameObject tile = Shape(PrimitiveType.Cube, board, Center(cell) + Vector3.up * (height - 0.25f),
-                        new Vector3(0.96f, 0.5f, 0.96f), Color.white);
-                    tile.name = Texts.Name(cell);
-                    tiles[x, y] = tile.GetComponent<Renderer>();
-                    tiles[x, y].material = new Material(material);
-                    decorations[x, y] = Decorate(board, cell, state.Board[cell]);
-                    shownTerrain[x, y] = state.Board[cell];
-                }
-            }
-
+            board = new BoardView(kit, NewGroup("Board"), state.Board);
+            Plan = new OrderMarkers(kit, NewGroup("Plan"));
+            Preview = new OrderMarkers(kit, NewGroup("Preview"));
+            effectsRoot = NewGroup("Effects");
+            effects = new OrderMarkers(kit, effectsRoot);
             Transform units = NewGroup("Units");
-            foreach (Unit unit in state.Units) models[unit.Id] = BuildUnit(units, unit);
+            foreach (Unit unit in state.Units) models[unit.Id] = new UnitModel(kit, units, unit);
         }
 
-        public void Show(GameState state, Side? viewer, ICollection<Cell> highlights = null, Cell? hovered = null)
+        public void Show(GameState state, Side? viewer)
         {
             Shown = state;
             Viewer = viewer;
             foreach (Unit unit in state.Units)
             {
                 UnitModel model = models[unit.Id];
-                model.Root.transform.position = StandingPoint(unit);
-                model.Root.SetActive(IsVisible(unit));
-                ShowHealth(model, unit);
+                model.Root.position = UnitModel.StandingPoint(state.Board, unit);
+                model.Root.gameObject.SetActive(IsVisible(unit));
+                model.ShowHealth(unit.Health);
             }
-            PaintBoard(highlights, hovered);
+            board.Refresh(state.Board, IsVisible);
         }
 
-        public void PaintBoard(ICollection<Cell> highlights = null, Cell? hovered = null)
-        {
-            for (int y = 0; y < Shown.Board.Height; y++)
-            {
-                for (int x = 0; x < Shown.Board.Width; x++)
-                {
-                    var cell = new Cell(x, y);
-                    Terrain terrain = Shown.Board[cell];
-                    if (terrain != shownTerrain[x, y])
-                    {
-                        Destroy(decorations[x, y]);
-                        decorations[x, y] = Decorate(tiles[x, y].transform.parent, cell, terrain);
-                        shownTerrain[x, y] = terrain;
-                    }
+        public void SetHighlights(IReadOnlyDictionary<Cell, Highlight> highlights) => board.SetHighlights(Shown.Board, highlights);
 
-                    Color color = Palette.Of(terrain);
-                    if (!IsVisible(cell)) color *= 0.55f;
-                    if (highlights != null && highlights.Contains(cell)) color = Color.Lerp(color, Palette.Paper, 0.55f);
-                    if (hovered == cell) color = Color.Lerp(color, Color.white, 0.35f);
-                    color.a = 1f;
-                    tiles[x, y].sharedMaterial.color = color;
-                }
-            }
-        }
+        public void SetCursor(Cell? cell, Highlight highlight) => board.SetCursor(Shown.Board, cell, highlight);
 
-        // Plan markers
-
-        public void ClearMarkers() => Clear(markers);
-
-        public void MarkSelection(Unit unit) => Frame(markers, unit.Position, Color.white, 0.9f);
-
-        public void MarkAmbush(Unit unit, Cell cell)
-        {
-            Line(markers, unit.Position, cell, Palette.Earth, true);
-            Frame(markers, cell, Palette.Earth, 0.7f);
-        }
-
-        public void MarkShell(Cell cell) => Frame(markers, cell, Palette.Heat, 0.5f);
-
-        public void MarkOrder(Unit unit, Order order, bool dangerous)
-        {
-            switch (order.Type)
-            {
-                case OrderType.Move:
-                    Line(markers, unit.Position, order.Target, Palette.Of(unit.Side), false);
-                    Frame(markers, order.Target, Palette.Of(unit.Side), 0.6f);
-                    break;
-                case OrderType.Fire:
-                    Line(markers, unit.Position, order.Target, dangerous ? Color.magenta : Palette.Heat, true);
-                    Frame(markers, order.Target, dangerous ? Color.magenta : Palette.Heat, 0.8f);
-                    break;
-                case OrderType.Ambush:
-                    MarkAmbush(unit, order.Target);
-                    break;
-                case OrderType.Spot:
-                    Line(markers, unit.Position, order.Target, Color.yellow, true);
-                    Frame(markers, order.Target, Color.yellow, 0.7f);
-                    break;
-            }
-        }
+        private void Update() => kit?.Pulse(Time.time);
 
         // Playback
 
-        public IEnumerator Play(GameState start, List<TurnEvent> events, Side? viewer, Action<TurnStep> onStep, Action<string> log)
+        /// <summary>Runs the whole playback at once, so a skipped turn still leaves its full log.</summary>
+        public void PlayInstantly(GameState start, List<TurnEvent> events, Side? viewer, Action<string, Tone> log)
+        {
+            StopAllCoroutines();
+            instant = true;
+            Drain(Play(start, events, viewer, _ => { }, log));
+            instant = false;
+            ClearEffects();
+        }
+
+        private static void Drain(IEnumerator steps)
+        {
+            while (steps.MoveNext())
+            {
+                if (steps.Current is IEnumerator inner) Drain(inner);
+            }
+        }
+
+        public IEnumerator Play(GameState start, List<TurnEvent> events, Side? viewer, Action<TurnStep> onStep, Action<string, Tone> log)
         {
             GameState replay = start.Clone();
             // A command post that moves during this turn is visible while the turn plays.
             int playedTurn = replay.Turn;
             replay.Turn++;
+            foreach (Unit unit in replay.Units) models[unit.Id].FaceEnemy(unit.Side);
             Show(replay, viewer);
-            yield return new WaitForSeconds(StepPause);
+            yield return new WaitForSeconds(StepPause * 2f);
 
             TurnStep? step = null;
             for (int from = 0; from < events.Count;)
@@ -194,10 +142,10 @@ namespace Front.Game
                         break;
                 }
             }
-            yield return new WaitForSeconds(StepPause * 2);
+            yield return new WaitForSeconds(StepPause * 2f);
         }
 
-        public void ClearEffects() => Clear(effects);
+        public void ClearEffects() => effects.Clear();
 
         private static bool SameMoment(TurnEvent a, TurnEvent b)
         {
@@ -222,36 +170,34 @@ namespace Front.Game
 
         private IEnumerator PlayMoves(GameState replay, List<TurnEvent> batch, int playedTurn)
         {
-            var moving = new List<(Transform model, Vector3 from, Vector3 to)>();
-            var seenBefore = new HashSet<int>();
-            foreach (TurnEvent e in batch)
+            List<Unit> units = batch.ConvertAll(e => replay.Find(e.UnitId));
+            List<bool> seen = units.ConvertAll(IsVisible);
+            List<Vector3> starts = units.ConvertAll(u => UnitModel.StandingPoint(replay.Board, u));
+            for (int i = 0; i < units.Count; i++)
             {
-                if (IsVisible(replay.Find(e.UnitId))) seenBefore.Add(e.UnitId);
-            }
-            var starts = new Dictionary<int, Vector3>();
-            foreach (TurnEvent e in batch)
-            {
-                Unit unit = replay.Find(e.UnitId);
-                starts[unit.Id] = StandingPoint(unit);
-                unit.Position = e.To;
-                if (unit.Type == UnitType.CommandPost) unit.RevealedOnTurn = playedTurn;
-            }
-            foreach (TurnEvent e in batch)
-            {
-                Unit unit = replay.Find(e.UnitId);
-                if (!seenBefore.Contains(unit.Id) && !IsVisible(unit)) continue;
-                Transform model = models[unit.Id].Root.transform;
-                model.gameObject.SetActive(true);
-                moving.Add((model, starts[unit.Id], StandingPoint(unit)));
+                units[i].Position = batch[i].To;
+                if (units[i].Type == UnitType.CommandPost) units[i].RevealedOnTurn = playedTurn;
             }
 
-            if (moving.Count > 0)
+            bool anything = false;
+            for (int i = 0; i < units.Count; i++)
             {
-                for (float t = 0f; t < 1f; t += Time.deltaTime / MoveTime)
+                seen[i] |= IsVisible(units[i]);
+                if (!seen[i]) continue;
+                anything = true;
+                models[units[i].Id].Root.gameObject.SetActive(true);
+                models[units[i].Id].Face(UnitModel.StandingPoint(replay.Board, units[i]));
+            }
+            // Long flights take longer than one step on the ground.
+            float duration = batch[0].Type == TurnEventType.DroneFlew ? MoveTime * 2f : MoveTime;
+            for (float t = 0f; anything && !instant && t < 1f; t += Time.deltaTime / duration)
+            {
+                for (int i = 0; i < units.Count; i++)
                 {
-                    foreach ((Transform model, Vector3 from, Vector3 to) in moving) model.position = Vector3.Lerp(from, to, t);
-                    yield return null;
+                    if (!seen[i]) continue;
+                    models[units[i].Id].Root.position = Vector3.Lerp(starts[i], UnitModel.StandingPoint(replay.Board, units[i]), t);
                 }
+                yield return null;
             }
             Show(replay, Viewer);
         }
@@ -261,51 +207,55 @@ namespace Front.Game
             bool anything = false;
             foreach (TurnEvent e in batch)
             {
-                bool shooterSeen = IsVisible(replay.Find(e.UnitId));
+                Unit shooter = replay.Find(e.UnitId);
+                bool shooterSeen = IsVisible(shooter);
                 bool targetSeen = e.OtherId != 0 && IsVisible(replay.Find(e.OtherId));
-                if (shooterSeen) Line(effects, e.From, e.To, Palette.Heat, false);
+                Vector3 to = BoardView.Surface(replay.Board, e.To);
+                if (shooterSeen)
+                {
+                    models[shooter.Id].Face(to);
+                    effects.Tracer(BoardView.Surface(replay.Board, e.From), to, Palette.Of(Highlight.Spot));
+                }
                 if (targetSeen) StartCoroutine(Explode(e.To, 0.7f));
                 anything |= shooterSeen || targetSeen;
             }
             if (!anything) yield break;
             yield return new WaitForSeconds(ShotTime);
-            Clear(effects);
+            ClearEffects();
         }
 
         private IEnumerator PlayShells(GameState replay, List<TurnEvent> batch, Side? viewer)
         {
-            var falling = new List<(Transform shell, Vector3 to)>();
-            foreach (TurnEvent e in batch)
-            {
-                if (!IsVisible(e.To) && replay.Find(e.UnitId).Side != viewer) continue;
-                GameObject shell = Shape(PrimitiveType.Sphere, effects, Center(e.To) + Vector3.up * 8f, Vector3.one * 0.25f, Palette.Heat);
-                falling.Add((shell.transform, Center(e.To)));
-            }
-            if (falling.Count == 0) yield break;
+            List<TurnEvent> known = batch.FindAll(e => IsVisible(e.To) || replay.Find(e.UnitId).Side == viewer);
+            if (known.Count == 0) yield break;
 
-            for (float t = 0f; t < 1f; t += Time.deltaTime / ShotTime)
+            List<Transform> shells = known.ConvertAll(e =>
+                kit.Shape(PrimitiveType.Sphere, effectsRoot, Vector3.up * 30f, Vector3.one * 0.22f, Palette.Soot).transform);
+            foreach (TurnEvent e in known) effects.Frame(replay.Board, e.To, Highlight.Fire, 0.9f);
+            for (float t = 0f; !instant && t < 1f; t += Time.deltaTime / ShotTime)
             {
-                foreach ((Transform shell, Vector3 to) in falling) shell.position = to + Vector3.up * (8f * (1f - t));
+                for (int i = 0; i < known.Count; i++) shells[i].position = BoardView.Center(known[i].To) + Vector3.up * (9f * (1f - t));
                 yield return null;
             }
-            Clear(effects);
-            foreach ((Transform _, Vector3 to) in falling) StartCoroutine(Explode(new Cell((int)to.x, (int)to.z), 1.5f));
+            ClearEffects();
+            foreach (TurnEvent e in known) StartCoroutine(Explode(e.To, 1.7f));
             yield return new WaitForSeconds(ExplosionTime);
         }
 
-        private IEnumerator PlayOutcomes(GameState replay, List<TurnEvent> batch, List<TurnEvent> all, Side? viewer, Action<string> log)
+        private IEnumerator PlayOutcomes(GameState replay, List<TurnEvent> batch, List<TurnEvent> all, Side? viewer, Action<string, Tone> log)
         {
             bool anything = false;
             foreach (TurnEvent e in batch)
             {
                 Unit unit = replay.Find(e.UnitId);
                 Unit other = replay.Find(e.OtherId);
-                bool own = unit != null && unit.Side == viewer;
+                bool own = unit != null && (unit.Side == viewer || viewer == null);
                 bool known = unit != null && IsVisible(unit);
+                Tone hurt = viewer == null || unit == null ? Tone.Neutral : unit.Side == viewer ? Tone.Bad : Tone.Good;
                 switch (e.Type)
                 {
                     case TurnEventType.CellSpotted:
-                        if (known) Frame(effects, e.To, Color.yellow, 0.9f);
+                        if (known) effects.Frame(replay.Board, e.To, Highlight.Spot, 0.95f);
                         break;
                     case TurnEventType.ShellLaunched:
                         if (known) StartCoroutine(Explode(e.From, 0.6f));
@@ -315,23 +265,26 @@ namespace Front.Game
                         if (known) StartCoroutine(Explode(e.To, 0.8f));
                         break;
                     case TurnEventType.MoveBlocked:
-                        if (own || viewer == null) log($"{Describe(unit, viewer)}: шлях зайняв свій юніт");
+                        if (own) log($"{Describe(unit, viewer)}: шлях зайняв свій юніт", Tone.Neutral);
                         break;
                     case TurnEventType.CoverAbsorbed:
-                        if (known) log($"{Describe(unit, viewer)}: місто захистило від влучання");
+                        if (!known) break;
+                        log($"{Describe(unit, viewer)}: місто захистило від влучання", Tone.Neutral);
+                        ShowPopup(unit, "Місто захистило", Tone.Neutral);
                         break;
                     case TurnEventType.Pinned:
-                        if (own || viewer == null) log($"{Describe(unit, viewer)}: притиснута, наступного ходу не рухається");
+                        if (own) log($"{Describe(unit, viewer)}: притиснута, наступного ходу не рухається", hurt);
                         break;
                     case TurnEventType.Damaged:
                     case TurnEventType.Destroyed:
+                        bool destroyed = e.Type == TurnEventType.Destroyed;
                         if (known)
                         {
-                            string what = e.Type == TurnEventType.Damaged ? "пошкоджено" : "знищено";
-                            string who = IsVisible(other) ? Describe(other, viewer) : "невідомий ворог";
-                            log($"{Describe(unit, viewer)}: {what}. {Cause(e, all)}, {who}");
+                            string who = IsVisible(other) ? Describe(other, viewer).ToLower().Replace("кп", "КП") : "невідомий ворог";
+                            log($"{Describe(unit, viewer)}: {(destroyed ? "знищено" : "пошкоджено")}. {Cause(e, all)}, {who}", hurt);
+                            ShowPopup(unit, destroyed ? "Знищено" : "Пошкоджено", hurt);
                         }
-                        unit.Health = e.Type == TurnEventType.Damaged ? Health.Damaged : Health.Destroyed;
+                        unit.Health = destroyed ? Health.Destroyed : Health.Damaged;
                         break;
                     case TurnEventType.CityRuined:
                         replay.Board[e.To] = Terrain.Ruins;
@@ -342,7 +295,12 @@ namespace Front.Game
             Show(replay, viewer);
             if (!anything) yield break;
             yield return new WaitForSeconds(ShotTime);
-            Clear(effects);
+            ClearEffects();
+        }
+
+        private void ShowPopup(Unit unit, string caption, Tone tone)
+        {
+            if (!instant) Popup?.Invoke(PositionOf(unit), caption, tone);
         }
 
         private static string Cause(TurnEvent hit, List<TurnEvent> all)
@@ -362,141 +320,23 @@ namespace Front.Game
 
         private IEnumerator Explode(Cell cell, float size)
         {
-            GameObject ball = Shape(PrimitiveType.Sphere, effects, Center(cell) + Vector3.up * 0.3f, Vector3.zero, Palette.Heat);
-            for (float t = 0f; t < 1f && ball != null; t += Time.deltaTime / ExplosionTime)
+            Vector3 center = BoardView.Surface(Shown.Board, cell) + Vector3.up * 0.3f;
+            GameObject fire = kit.Shape(PrimitiveType.Sphere, effectsRoot, center, Vector3.zero, Palette.Heat);
+            GameObject core = kit.Shape(PrimitiveType.Sphere, effectsRoot, center + Vector3.up * 0.15f, Vector3.zero, Palette.Of(Highlight.Spot));
+            GameObject smoke = kit.Shape(PrimitiveType.Sphere, effectsRoot, center, Vector3.zero, Palette.Soot);
+            for (float t = 0f; t < 1f && fire != null; t += Time.deltaTime / ExplosionTime)
             {
-                ball.transform.localScale = Vector3.one * (size * Mathf.Sin(t * Mathf.PI));
+                float burst = Mathf.Sin(t * Mathf.PI);
+                fire.transform.localScale = Vector3.one * (size * burst);
+                core.transform.localScale = Vector3.one * (size * 0.85f * burst * (1f - t));
+                smoke.transform.localScale = Vector3.one * (size * 0.6f * burst);
+                smoke.transform.localPosition = center + Vector3.up * (size * t);
                 yield return null;
             }
-            if (ball != null) Destroy(ball);
-        }
-
-        // Shapes
-
-        private UnitModel BuildUnit(Transform parent, Unit unit)
-        {
-            var root = new GameObject($"{unit.Side} {unit.Type} {unit.Id}");
-            root.transform.SetParent(parent, false);
-            Transform t = root.transform;
-            Color main = Palette.Of(unit.Side);
-            Color dark = Color.Lerp(main, Color.black, 0.35f);
-            switch (unit.Type)
-            {
-                case UnitType.Infantry:
-                    Shape(PrimitiveType.Capsule, t, new Vector3(-0.2f, 0.2f, -0.12f), new Vector3(0.18f, 0.2f, 0.18f), main);
-                    Shape(PrimitiveType.Capsule, t, new Vector3(0.2f, 0.2f, -0.12f), new Vector3(0.18f, 0.2f, 0.18f), main);
-                    Shape(PrimitiveType.Capsule, t, new Vector3(0f, 0.2f, 0.18f), new Vector3(0.18f, 0.2f, 0.18f), main);
-                    break;
-                case UnitType.Tank:
-                    Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.17f, 0f), new Vector3(0.55f, 0.3f, 0.75f), main);
-                    Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.42f, -0.05f), new Vector3(0.35f, 0.2f, 0.35f), dark);
-                    Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.42f, 0.3f), new Vector3(0.08f, 0.08f, 0.45f), dark);
-                    break;
-                case UnitType.Howitzer:
-                    Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.12f, -0.15f), new Vector3(0.6f, 0.2f, 0.35f), main);
-                    GameObject barrel = Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.4f, 0.1f), new Vector3(0.12f, 0.12f, 0.8f), dark);
-                    barrel.transform.localRotation = Quaternion.Euler(-35f, 0f, 0f);
-                    break;
-                case UnitType.Drone:
-                    Shape(PrimitiveType.Cube, t, Vector3.zero, new Vector3(0.22f, 0.1f, 0.22f), main);
-                    Shape(PrimitiveType.Cube, t, Vector3.zero, new Vector3(0.7f, 0.04f, 0.07f), dark).transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
-                    Shape(PrimitiveType.Cube, t, Vector3.zero, new Vector3(0.7f, 0.04f, 0.07f), dark).transform.localRotation = Quaternion.Euler(0f, -45f, 0f);
-                    break;
-                case UnitType.CommandPost:
-                    Shape(PrimitiveType.Cube, t, new Vector3(0f, 0.2f, 0f), new Vector3(0.7f, 0.4f, 0.7f), main);
-                    Shape(PrimitiveType.Cube, t, new Vector3(0.25f, 0.7f, 0.25f), new Vector3(0.05f, 0.7f, 0.05f), dark);
-                    Shape(PrimitiveType.Cube, t, new Vector3(0.05f, 0.95f, 0.25f), new Vector3(0.4f, 0.2f, 0.04f), main);
-                    break;
-            }
-            if (unit.Side == Side.B) t.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            return new UnitModel { Root = root, Renderers = root.GetComponentsInChildren<Renderer>() };
-        }
-
-        private void ShowHealth(UnitModel model, Unit unit)
-        {
-            if (model.ShownHealth == unit.Health) return;
-            // Going back happens when a turn is replayed from its start.
-            bool wreck = unit.Health == Health.Destroyed;
-            Color color = Palette.Of(unit.Side);
-            if (unit.Health == Health.Damaged) color = Color.Lerp(color, Palette.Earth, 0.55f);
-            if (wreck) color = Color.black;
-            foreach (Renderer part in model.Renderers) part.sharedMaterial = MaterialOf(color);
-            model.Root.transform.localScale = wreck ? new Vector3(0.7f, 0.25f, 0.7f) : Vector3.one;
-            model.ShownHealth = unit.Health;
-        }
-
-        private GameObject Decorate(Transform parent, Cell cell, Terrain terrain)
-        {
-            var root = new GameObject($"{terrain} {Texts.Name(cell)}");
-            root.transform.SetParent(parent, false);
-            root.transform.localPosition = Center(cell);
-            Color color = Color.Lerp(Palette.Of(terrain), Color.black, 0.25f);
-            // Details stay at the corners so that a unit fits in the middle.
-            for (int i = 0; i < 4; i++)
-            {
-                var corner = new Vector3(i % 2 == 0 ? -0.36f : 0.36f, 0f, i < 2 ? -0.36f : 0.36f);
-                if (terrain == Terrain.Forest)
-                {
-                    Shape(PrimitiveType.Capsule, root.transform, corner + Vector3.up * 0.3f, new Vector3(0.2f, 0.32f, 0.2f), color);
-                }
-                else if (terrain == Terrain.City)
-                {
-                    float height = 0.35f + 0.15f * i;
-                    Shape(PrimitiveType.Cube, root.transform, corner + Vector3.up * height / 2f, new Vector3(0.2f, height, 0.2f), color);
-                }
-                else if (terrain == Terrain.Ruins)
-                {
-                    Shape(PrimitiveType.Cube, root.transform, corner + Vector3.up * 0.06f, new Vector3(0.22f, 0.12f, 0.16f), color);
-                }
-            }
-            return root;
-        }
-
-        private void Line(Transform parent, Cell from, Cell to, Color color, bool dashed)
-        {
-            if (from == to) return;
-            Vector3 start = Center(from) + Vector3.up * 0.6f;
-            Vector3 end = Center(to) + Vector3.up * 0.6f;
-            float length = Vector3.Distance(start, end);
-            int pieces = dashed ? Mathf.Max(2, Mathf.RoundToInt(length * 2.5f)) : 1;
-            for (int i = 0; i < pieces; i++)
-            {
-                Vector3 position = Vector3.Lerp(start, end, (i + 0.5f) / pieces);
-                float size = length / pieces * (dashed ? 0.55f : 1f);
-                GameObject piece = Shape(PrimitiveType.Cube, parent, position, new Vector3(0.09f, 0.04f, size), color);
-                piece.transform.rotation = Quaternion.LookRotation(end - start);
-            }
-        }
-
-        private void Frame(Transform parent, Cell cell, Color color, float size)
-        {
-            Vector3 center = Center(cell) + Vector3.up * (GroundHeight(Shown.Board[cell]) + 0.05f);
-            float half = size / 2f;
-            Shape(PrimitiveType.Cube, parent, center + Vector3.right * half, new Vector3(0.07f, 0.06f, size), color);
-            Shape(PrimitiveType.Cube, parent, center + Vector3.left * half, new Vector3(0.07f, 0.06f, size), color);
-            Shape(PrimitiveType.Cube, parent, center + Vector3.forward * half, new Vector3(size, 0.06f, 0.07f), color);
-            Shape(PrimitiveType.Cube, parent, center + Vector3.back * half, new Vector3(size, 0.06f, 0.07f), color);
-        }
-
-        private GameObject Shape(PrimitiveType type, Transform parent, Vector3 position, Vector3 scale, Color color)
-        {
-            GameObject shape = GameObject.CreatePrimitive(type);
-            Destroy(shape.GetComponent<Collider>());
-            shape.transform.SetParent(parent, false);
-            shape.transform.localPosition = position;
-            shape.transform.localScale = scale;
-            shape.GetComponent<Renderer>().sharedMaterial = MaterialOf(color);
-            return shape;
-        }
-
-        private Material MaterialOf(Color color)
-        {
-            if (!materials.TryGetValue(color, out Material found))
-            {
-                found = new Material(material) { color = color };
-                materials[color] = found;
-            }
-            return found;
+            if (fire == null) yield break;
+            Destroy(fire);
+            Destroy(core);
+            Destroy(smoke);
         }
 
         private Transform NewGroup(string groupName)
@@ -504,24 +344,6 @@ namespace Front.Game
             var group = new GameObject(groupName).transform;
             group.SetParent(transform, false);
             return group;
-        }
-
-        private static void Clear(Transform group)
-        {
-            foreach (Transform child in group) Destroy(child.gameObject);
-        }
-
-        private Vector3 StandingPoint(Unit unit) =>
-            Center(unit.Position) + Vector3.up * (unit.IsGround ? GroundHeight(Shown.Board[unit.Position]) : 1.1f);
-
-        private static float GroundHeight(Terrain terrain)
-        {
-            switch (terrain)
-            {
-                case Terrain.Hill: return 0.3f;
-                case Terrain.River: return -0.12f;
-                default: return 0f;
-            }
         }
     }
 }
