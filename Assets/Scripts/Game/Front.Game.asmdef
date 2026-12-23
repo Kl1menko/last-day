@@ -1,0 +1,6 @@
+{
+    "name": "Front.Game",
+    "rootNamespace": "Front.Game",
+    "references": ["Front.Core", "Unity.InputSystem"],
+    "autoReferenced": true
+}

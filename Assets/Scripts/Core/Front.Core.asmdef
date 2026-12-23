@@ -1,0 +1,7 @@
+{
+    "name": "Front.Core",
+    "rootNamespace": "Front.Core",
+    "references": [],
+    "autoReferenced": true,
+    "noEngineReferences": true
+}
