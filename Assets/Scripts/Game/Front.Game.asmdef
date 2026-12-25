@@ -1,6 +1,10 @@
 {
     "name": "Front.Game",
     "rootNamespace": "Front.Game",
-    "references": ["Front.Core", "Unity.InputSystem"],
+    "references": [
+        "Front.Core",
+        "Unity.InputSystem",
+        "Unity.RenderPipelines.Core.Runtime"
+    ],
     "autoReferenced": true
 }

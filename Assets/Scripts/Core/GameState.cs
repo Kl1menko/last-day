@@ -11,9 +11,20 @@ namespace Front.Core
         public int LandsOnTurn;
     }
 
+    /// <summary>A named place of the map, such as a bridge or a village.</summary>
+    public struct Place
+    {
+        public Cell Cell;
+        public string Name;
+    }
+
     public sealed class GameState
     {
         public Board Board;
+        /// <summary>Never changes during a match, so copies share it.</summary>
+        public List<Place> Places = new List<Place>();
+        /// <summary>The side that starts further south and looks north. Never changes.</summary>
+        public Side South;
         public int Turn = 1;
         public Outcome Outcome;
         public List<Unit> Units = new List<Unit>();
@@ -30,6 +41,8 @@ namespace Front.Core
             return new GameState
             {
                 Board = Board.Clone(),
+                Places = Places,
+                South = South,
                 Turn = Turn,
                 Outcome = Outcome,
                 Units = Units.ConvertAll(u => u.Clone()),

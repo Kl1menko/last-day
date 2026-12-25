@@ -27,7 +27,7 @@ namespace Front.Core
     public struct TurnEvent
     {
         public TurnStep Step;
-        /// <summary>Movement only: which cell of the path is being entered. Equal ticks play together.</summary>
+        /// <summary>Movement only: which step of the marches is being made. Equal ticks play together.</summary>
         public int Tick;
         public TurnEventType Type;
         /// <summary>The unit it happened to, or that acted. Zero when there is none.</summary>

@@ -14,8 +14,14 @@ namespace Front.Core
         public Cell Position;
         public Health Health;
 
+        /// <summary>Hits taken by a command post, which is stronger than other units.</summary>
+        public int HitsTaken;
+
         /// <summary>Watched cell, or null when the unit has no ambush. Lasts until the unit gets a new order.</summary>
         public Cell? Ambush;
+
+        /// <summary>Where a long march leads. The unit goes on every turn until it gets there, meets the enemy or gets a new order.</summary>
+        public Cell? Destination;
 
         /// <summary>The unit cannot move on this turn. Zero when it has never been pinned.</summary>
         public int PinnedOnTurn;

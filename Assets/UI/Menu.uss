@@ -1,0 +1,79 @@
+.menu-root { position: absolute; left: 0; top: 0; right: 0; bottom: 0; color: rgb(226, 222, 214); font-size: 16px; }
+Label { padding: 0; margin: 0; }
+.screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgb(8, 10, 12); overflow: hidden; }
+.art { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-size: cover; background-position: center; }
+
+/* Loading */
+
+.floor { position: absolute; left: 0; right: 0; bottom: 0; height: 62%; background-image: url("Menu/Floor.png"); background-size: 100% 100%; }
+.quote { position: absolute; left: 80px; bottom: 118px; width: 900px; }
+.quote-text { font-size: 32px; white-space: normal; -unity-font-style: bold; }
+.quote-author { font-size: 19px; margin-top: 14px; }
+.quote-source { font-size: 15px; margin-top: 3px; color: rgb(172, 170, 164); }
+.progress-line { position: absolute; left: 80px; right: 80px; bottom: 62px; flex-direction: row; justify-content: space-between; }
+.progress-text { font-size: 15px; color: rgb(200, 197, 190); }
+.progress { position: absolute; left: 80px; right: 80px; bottom: 46px; height: 4px; background-color: rgba(226, 222, 214, 0.2); }
+.progress-fill { height: 100%; width: 0; background-color: rgb(226, 222, 214); }
+
+/* Menu */
+
+.shade { position: absolute; left: 0; top: 0; bottom: 0; width: 46%; background-image: url("Menu/Shade.png"); background-size: 100% 100%; }
+.logo { position: absolute; left: 82px; top: 69px; width: 351px; height: 83px; background-size: contain; background-position: left; background-repeat: no-repeat; }
+.items { position: absolute; left: 69px; top: 241px; width: 345px; }
+.item { flex-direction: row; align-items: center; height: 64px; padding-left: 26px; border-left-width: 2px; border-left-color: rgba(0, 0, 0, 0); background-size: 100% 100%; }
+.item .icon { width: 25px; height: 25px; margin-right: 28px; flex-shrink: 0; }
+.item-text { font-size: 21px; color: rgb(186, 184, 179); -unity-font-style: bold; transition-property: translate; transition-duration: 0.15s; }
+.item-first { height: 68px; border-left-color: rgb(226, 222, 214); background-image: url("Menu/Glow.png"); }
+.item-first .item-text { color: rgb(240, 238, 233); font-size: 23px; }
+.item:hover { border-left-color: rgb(226, 222, 214); background-image: url("Menu/Glow.png"); }
+.item:hover .item-text { color: rgb(250, 248, 243); translate: 4px 0; }
+.item-off { opacity: 0.5; }
+.item-off:hover { border-left-color: rgba(0, 0, 0, 0); background-image: none; }
+.item-off:hover .item-text { color: rgb(186, 184, 179); translate: 0 0; }
+.soon { font-size: 13px; margin-left: 12px; color: rgb(172, 170, 164); }
+.version { position: absolute; left: 78px; bottom: 44px; font-size: 15px; color: rgb(172, 170, 164); }
+
+.profile { position: absolute; right: 48px; top: 42px; height: 52px; min-width: 194px; flex-direction: row; align-items: center; background-color: rgba(38, 42, 47, 0.8); border-radius: 4px; border-width: 1px; border-color: rgba(226, 222, 214, 0.1); }
+.profile:hover { background-color: rgba(62, 67, 73, 0.9); }
+.avatar { width: 54px; height: 50px; background-size: cover; border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
+.profile-name { flex-grow: 1; margin-left: 13px; margin-right: 20px; font-size: 17px; -unity-font-style: bold; }
+.profile .icon { width: 19px; height: 19px; margin-right: 13px; }
+
+.news-place { position: absolute; right: 48px; bottom: 160px; width: 340px; }
+.news { height: 176px; border-radius: 5px; overflow: hidden; border-width: 1px; border-color: rgba(226, 222, 214, 0.16); }
+.news:hover { border-color: rgba(226, 222, 214, 0.5); }
+.news-picture { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-size: cover; background-position: center; }
+.news-floor { position: absolute; left: 0; right: 0; bottom: 0; height: 75%; background-image: url("Menu/Floor.png"); background-size: 100% 100%; }
+.news-title { position: absolute; left: 20px; bottom: 42px; font-size: 17px; -unity-font-style: bold; }
+.news-text { position: absolute; left: 20px; bottom: 19px; font-size: 14px; color: rgb(196, 194, 188); }
+.news-arrow { position: absolute; right: 15px; bottom: 30px; width: 21px; height: 21px; }
+.dots { flex-direction: row; justify-content: center; margin-top: 16px; }
+.dot { width: 30px; height: 4px; margin: 0 4px; background-color: rgba(226, 222, 214, 0.28); }
+.dot-now { background-color: rgb(236, 233, 226); }
+
+/* Panels */
+
+.panel-place { position: absolute; left: 440px; top: 200px; }
+.menu-panel { width: 560px; padding: 26px 30px; background-color: rgba(20, 23, 27, 0.94); border-width: 1px; border-color: rgba(226, 222, 214, 0.18); border-radius: 6px; }
+.menu-panel-title { font-size: 25px; -unity-font-style: bold; margin-bottom: 18px; }
+.menu-button { align-self: flex-start; margin-top: 20px; padding: 11px 26px; background-color: rgb(226, 222, 214); border-radius: 4px; }
+.menu-button:hover { background-color: rgb(255, 252, 245); }
+.menu-button-text { font-size: 17px; color: rgb(22, 24, 27); -unity-font-style: bold; }
+.setting { flex-direction: row; align-items: center; justify-content: space-between; min-height: 52px; }
+.setting-name { font-size: 17px; }
+.scale { flex-direction: row; align-items: center; }
+.mark { width: 21px; height: 34px; align-items: center; justify-content: center; }
+.mark-body { width: 15px; height: 20px; background-color: rgba(226, 222, 214, 0.2); }
+.mark-zero .mark-body { width: 3px; }
+.mark:hover .mark-body { background-color: rgba(226, 222, 214, 0.5); }
+.mark-on .mark-body, .mark-on:hover .mark-body { background-color: rgb(226, 222, 214); }
+.choice { flex-direction: row; }
+.option { padding: 8px 12px; margin-left: 4px; border-radius: 4px; background-color: rgba(226, 222, 214, 0.1); }
+.option:hover { background-color: rgba(226, 222, 214, 0.25); }
+.option-text { font-size: 15px; }
+.option-on, .option-on:hover { background-color: rgb(226, 222, 214); }
+.option-on .option-text { color: rgb(22, 24, 27); -unity-font-style: bold; }
+.credit { font-size: 14px; color: rgb(172, 170, 164); margin-top: 10px; }
+.credit-name { font-size: 18px; margin-top: 2px; }
+.name-field { margin: 8px 0 0 0; height: 44px; font-size: 18px; }
+.name-field > .unity-base-text-field__input { background-color: rgba(0, 0, 0, 0.4); border-color: rgba(226, 222, 214, 0.35); border-radius: 4px; color: rgb(236, 233, 226); padding-left: 12px; }

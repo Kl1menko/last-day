@@ -1,0 +1,105 @@
+# The big map of 24 by 24 kilometres after the level plan of the author.
+# Legend: . plain, F forest, C city, V village, X ruins, ~ water, = bridge, R road, W highway, ^ mountain,
+# S swamp, P port, Q quarry, B base. Heights go from 0 to 3. North is on top, every cell is one kilometre.
+
+terrain:
+WFFF.~FF...~FF..FF.^^^FF
+WBBBF~F....~.F...F^^^^F.
+WBBBF~~..VV~~..F...^^...
+WBBB..~F.VV.~..FF.RR..F.
+W.R..F....R.~F.....RRF.F
+W.RRRRRRRRR~~.FF.RF.RF.~
+WF..R..F..~~.....R..R.~~
+W...R.FF..~..CC.RRRRR~~F
+W.VVR..F.~~.CCCCR..F~~..
+WWWWWWWWW==WCCCCR.F~~.FF
+WF.F..R.~~..CCC.RF~~.QQQ
+W.FSSSR.~~F..RRRR~~..QQQ
+W.SSSSRSS~~..PPR==RRRRRW
+W.SSSSRSSS~~~PP~~~.R.F.W
+WFSSSSRSS.~~~~~~F..RV..W
+W.F.S.RF.~~~~~~F...R.F.W
+WWWWWWWWWW===RRRRRRRRRRW
+W.VV.F.~~~~~~.F.VV.R.FFW
+WF.F..~~~~~~~~~FV..RBBBW
+W.~~~FF~~~FF~~~~F...BBBW
+W~~~FFF~~~~~~~~~~...BBBF
+~~~~~F~~~~~~F.~~~~.F.F.F
+~~~~~~~~FF~~~~~~~~~.F.FF
+~~FF~~~~~~~~~FF~~~~~FFFF
+
+heights:
+000000011110000001233332
+000000011110000001233332
+000000001100001001233322
+000000000000011111122221
+000000000000011112111111
+000000111000001112110110
+000001222100000011100100
+000001222100000000000000
+000001222000000001110000
+000000000000000001100000
+011100000000000001000000
+011000000000000000000000
+000000000000000000000000
+000000000000000000111110
+010000100000000011111220
+011001100000000011111220
+000000000000000000001110
+000000000000011000000000
+000000000000000000100000
+000001100000000001110000
+000001100000000001210000
+000000000000000000110000
+000000001100000000000000
+000000000000000000000000
+
+units:
+A Infantry J21
+A Infantry K19
+A Infantry I17
+A Infantry D16
+A Infantry G14
+A Tank G19
+A Tank E17
+A Tank A15
+A Howitzer D19
+A Howitzer C20
+A Drone H18
+A Drone F15
+A CommandPost C23
+B Infantry S12
+B Infantry U10
+B Infantry V12
+B Infantry R7
+B Infantry P8
+B Tank T9
+B Tank R8
+B Tank X10
+B Howitzer T7
+B Howitzer U8
+B Drone S9
+B Drone W9
+B CommandPost V5
+
+places:
+C22 Головна база 1
+V5 Головна база 2
+J21 Село Озерне
+C16 Село Західне
+C7 Село Приморське
+R7 Село Південне
+U10 Хутір
+N16 Місто
+N12 Порт
+K15 Міст 1
+L8 Міст 2
+R12 Міст 3
+E15 Західний чекпоінт
+G8 Південний чекпоінт
+W12 Східний чекпоінт
+W13 Кар'єр
+S22 Північна висота
+Q20 Міська висота
+D11 Болото
+K3 Водойма

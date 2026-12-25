@@ -1,0 +1,83 @@
+# A fair board: the north half is the south half turned around.
+# Legend: . plain, F forest, C city, V village, X ruins, ~ water, = bridge, R road, W highway, ^ mountain,
+# S swamp, P port, Q quarry, B base. Heights go from 0 to 3. North is on top, every cell is one kilometre.
+
+terrain:
+......FF....R.......FF..
+.....FF..V..R.......FFF.
+...........VR........FF.
+F......F....R......V....
+FFF...RRRRRRRRRRRR...F..
+FF.V..R.....R.FF.R.....^
+......R.....R...VR....^^
+^^.FF.R.....R....R.....^
+^~F..VR.~~.VR.F..R.~~=~~
+.~....R.~FF.R..~~=~~...F
+F~~...R..F..R~~~.R.~V...
+..~..VR....==~.V.R..=FF.
+.FF=..R.V.~==....RV..~..
+...V~.R.~~~R..F..R...~~F
+F...~~=~~..R.FF~.R....~.
+~~=~~.R..F.RV.~~.RV..F~^
+^.....R....R.....R.FF.^^
+^^....RV...R.....R......
+^.....R.FF.R.....R..V.FF
+..F...RRRRRRRRRRRR...FFF
+....V......R....F......F
+.FF........RV...........
+.FFF.......R..V..FF.....
+..FF.......R....FF......
+
+heights:
+000000000000000000000000
+002000000000000020000000
+002200000000000022000000
+002000000000000000000000
+000000000000000000000000
+000000000200000000000000
+000000000220000000020000
+000000000000000000220000
+000000000000000000000000
+002000000000000000000000
+000020000000000000000000
+000000002000000000020000
+000020000000000200000000
+000000000000000000020000
+000000000000000000000200
+000000000000000000000000
+000022000000000000000000
+000020000000022000000000
+000000000000002000000000
+000000000000000000000000
+000000000000000000000200
+000000220000000000002200
+000000020000000000000200
+000000000000000000000000
+
+units:
+A Infantry D6
+A Infantry I6
+A Infantry N6
+A Infantry Q6
+A Infantry U6
+A Tank G4
+A Tank M4
+A Tank R4
+A Howitzer J3
+A Howitzer P3
+A Drone K4
+A Drone O4
+A CommandPost T2
+B Infantry U19
+B Infantry P19
+B Infantry K19
+B Infantry H19
+B Infantry D19
+B Tank R21
+B Tank L21
+B Tank G21
+B Howitzer O22
+B Howitzer I22
+B Drone N21
+B Drone J21
+B CommandPost E23

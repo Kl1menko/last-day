@@ -12,7 +12,7 @@ namespace Front.Game
     public sealed class DuelHud : MonoBehaviour
     {
         private static readonly string[] OrderKeyNames = { "Z", "X", "C" };
-        private static readonly Color Light = new Color(0.95f, 0.92f, 0.85f);
+        private static readonly Color Light = new Color(0.89f, 0.87f, 0.84f);
 
         [SerializeField] private StyleSheet styles;
 
@@ -69,7 +69,8 @@ namespace Front.Game
         private void Update()
         {
             Keyboard keys = Keyboard.current;
-            if (keys == null) return;
+            if (keys == null || game.Paused) return;
+            if (keys.mKey.wasPressedThisFrame) ToggleSound();
             if (keys.hKey.wasPressedThisFrame) ToggleHelp();
             else if (helpOpen && keys.escapeKey.wasPressedThisFrame) ToggleHelp();
         }
@@ -81,6 +82,12 @@ namespace Front.Game
             world.Refresh();
             RefreshTimer();
             RefreshTooltip();
+        }
+
+        private void ToggleSound()
+        {
+            game.Sound.Muted = !game.Sound.Muted;
+            Rebuild();
         }
 
         private void ToggleHelp()
@@ -126,7 +133,9 @@ namespace Front.Game
 
         private void BuildHandover()
         {
-            VisualElement cover = Box("cover");
+            VisualElement cover = Box("cover cover-art");
+            cover.Add(Box("cover-shade"));
+            cover.Add(Box("cover-logo"));
             VisualElement card = Box("panel card " + SideClass(game.Player));
             card.Add(new Icon(IconKind.CommandPost, Light, game.Player));
             card.Add(Text("card-title", Texts.Name(game.Player)));
@@ -137,8 +146,9 @@ namespace Front.Game
             card.Add(Button("primary", "Я на місці", "Enter", game.TakeSeat));
             VisualElement row = Box("row");
             if (game.CanReturnToPlan) row.Add(Button("quiet", "Назад до плану", null, game.ReturnToPlan));
-            row.Add(Button("quiet", game.OpenMap ? "Туман війни: вимк." : "Туман війни: увімк.", null, () => game.OpenMap = !game.OpenMap));
+            row.Add(Button("quiet", game.OpenMap ? "Приховані вороги: видно" : "Приховані вороги: не видно", null, () => game.OpenMap = !game.OpenMap));
             row.Add(Button("quiet", "Як грати", "H", ToggleHelp));
+            row.Add(Button("quiet", "Меню", "Esc", game.AskMenu));
             card.Add(row);
             cover.Add(card);
             screen.Add(cover);
@@ -167,7 +177,7 @@ namespace Front.Game
             VisualElement orders = Box("stat");
             orders.Add(Text("caption", "Накази"));
             VisualElement pips = Box("row");
-            for (int i = 0; i < Rules.OrdersPerTurn; i++) pips.Add(Box(i < game.Plan.Orders.Count ? "pip pip-used" : "pip"));
+            for (int i = 0; i < Rules.OrdersPerTurn; i++) pips.Add(Box(i < game.Plan.Spent ? "pip pip-used" : "pip"));
             orders.Add(pips);
             bar.Add(orders);
             column.Add(bar);
@@ -180,7 +190,7 @@ namespace Front.Game
 
         private string Hint()
         {
-            int left = Rules.OrdersPerTurn - game.Plan.Orders.Count;
+            int left = Rules.OrdersPerTurn - game.Plan.Spent;
             Unit unit = game.Selected;
             if (unit == null)
             {
@@ -190,16 +200,16 @@ namespace Front.Game
             if (game.OrdersSpent(unit)) return Texts.Explain(OrderError.TooManyOrders);
             switch (game.Mode)
             {
-                case OrderType.Fire: return "Оберіть ціль серед червоних клітинок";
-                case OrderType.Ambush: return "Оберіть клітинку, де чекати ворога";
-                case OrderType.Move: return "Оберіть зелену клітинку для руху";
+                case OrderType.Fire: return unit.Type == UnitType.Howitzer ? "Вкажіть місце удару в межах червоної зони" : "Вкажіть ціль у межах червоної зони";
+                case OrderType.Ambush: return "Вкажіть, де чекати ворога";
+                case OrderType.Move: return "Вкажіть, куди їхати. Далі зеленої зони шлях забере кілька ходів";
             }
             switch (unit.Type)
             {
-                case UnitType.Drone: return "Оберіть жовту клітинку: дрон прилетить і підсвітить її";
-                case UnitType.Howitzer: return "Зелені клітинки — рух, червоні — удар";
-                case UnitType.CommandPost: return "Оберіть зелену клітинку. Під час переїзду КП побачить ворог";
-                default: return "Зелені клітинки — рух, червоні — постріл по ворогу";
+                case UnitType.Drone: return "Вкажіть місце в жовтій зоні: дрон прилетить і підсвітить його";
+                case UnitType.Howitzer: return "Клацніть, куди їхати. Для удару натисніть «Удар»";
+                case UnitType.CommandPost: return "Вкажіть, куди переїхати. Під час переїзду КП побачить ворог";
+                default: return "Клацніть, куди йти, або ворога в червоному колі";
             }
         }
 
@@ -212,47 +222,60 @@ namespace Front.Game
             {
                 Unit unit = units[i];
                 bool ordered = game.Plan.TryGet(unit.Id, out Order order);
-                VisualElement card = Button("unit", null, null, () => game.Select(unit == game.Selected ? null : unit));
+                VisualElement card = Button("unit", null, null, () => game.Pick(unit));
                 card.EnableInClassList("unit-selected", unit == game.Selected);
-                card.EnableInClassList("unit-ordered", ordered);
+                card.EnableInClassList("unit-ordered", game.HasTask(unit));
                 card.Add(new Icon(Icon.Of(unit.Type), Light, unit.Side));
 
                 VisualElement lines = Box("unit-lines");
                 lines.pickingMode = PickingMode.Ignore;
                 VisualElement name = Box("row");
                 name.pickingMode = PickingMode.Ignore;
-                name.Add(Text("unit-name", Texts.Name(unit.Type)));
-                if (unit.Health == Health.Damaged) name.Add(Text("tag tag-bad", "пошкоджено"));
+                name.Add(Text("unit-name", game.NameOf(unit)));
+                if (unit.Health == Health.Damaged) name.Add(Text("tag tag-bad", Condition(unit)));
                 if (unit.PinnedOnTurn == game.State.Turn) name.Add(Text("tag tag-bad", "притиснута"));
                 lines.Add(name);
                 lines.Add(OrderLine(unit, ordered, order));
                 card.Add(lines);
 
-                if (ordered)
+                if (game.HasTask(unit))
                 {
                     VisualElement cancel = Button("cancel", null, null, () => game.CancelOrder(unit));
                     cancel.Add(new Icon(IconKind.Cancel, Light));
                     card.Add(cancel);
                 }
-                else
+                else if (i < 10)
                 {
-                    card.Add(Text("key", (i + 1).ToString()));
+                    card.Add(Text("key", ((i + 1) % 10).ToString()));
                 }
                 list.Add(card);
             }
             screen.Add(list);
         }
 
+        private static string Condition(Unit unit) => unit.Type == UnitType.CommandPost
+            ? $"міцність {Rules.CommandPostStrength - unit.HitsTaken} з {Rules.CommandPostStrength}"
+            : "пошкоджено";
+
         private Label OrderLine(Unit unit, bool ordered, Order order)
         {
+            if (!ordered && unit.Destination != null) return MarchLine(unit, unit.Destination.Value, "unit-order order-old");
+            if (ordered && order.Type == OrderType.Move) return MarchLine(unit, order.Target, "unit-order order-Move");
+            if (ordered && order.Type == OrderType.Halt) return Text("unit-order", "марш зупинено");
             if (!ordered)
             {
                 return unit.Ambush == null
                     ? Text("unit-order", "без наказу")
-                    : Text("unit-order order-Ambush", $"у засідці на {Texts.Name(unit.Ambush.Value)}");
+                    : Text("unit-order order-Ambush", $"у засідці на {Texts.Where(game.State, unit.Ambush.Value)}");
             }
-            if (game.Plan.EndangersAllies(order)) return Text("unit-order order-danger", $"{Texts.Name(order.Type, unit.Type)} {Texts.Name(order.Target)} · зачепить своїх");
-            return Text($"unit-order order-{order.Type}", $"{Texts.Name(order.Type, unit.Type)} → {Texts.Name(order.Target)}");
+            if (game.Plan.EndangersAllies(order)) return Text("unit-order order-danger", $"{Texts.Name(order.Type, unit.Type)} · зачепить своїх");
+            return Text($"unit-order order-{order.Type}", $"{Texts.Name(order.Type, unit.Type)} → {Texts.Where(game.State, order.Target)}");
+        }
+
+        private Label MarchLine(Unit unit, Cell target, string classes)
+        {
+            March march = game.Plan.MarchOf(unit, target);
+            return Text(classes, march == null ? "шлях закрито" : $"{Texts.Where(game.State, target)} · {Texts.Turns(march.Turns)}");
         }
 
         private void BuildActions()
@@ -261,7 +284,7 @@ namespace Front.Game
             if (unit == null) return;
             VisualElement bar = Box("panel actions");
             VisualElement about = Box("about");
-            about.Add(Text("unit-name", Texts.Name(unit.Type)));
+            about.Add(Text("unit-name", game.NameOf(unit)));
             about.Add(Text("body", Texts.Hint(unit.Type)));
             bar.Add(about);
 
@@ -283,7 +306,7 @@ namespace Front.Game
 
         private void BuildReady()
         {
-            int left = Rules.OrdersPerTurn - game.Plan.Orders.Count;
+            int left = Rules.OrdersPerTurn - game.Plan.Spent;
             VisualElement ready = Button("primary corner ready", "Готово", "Enter", game.Ready);
             ready.EnableInClassList("ready-full", left == 0);
             ready.Add(Text("ready-note", left == 0 ? "план складено" : $"ще можна віддати: {left}"));
@@ -293,12 +316,14 @@ namespace Front.Game
         private void BuildCameraButtons()
         {
             VisualElement tools = Box("panel tools");
+            tools.Add(Tool(IconKind.Menu, "Меню (Esc)", game.AskMenu));
             tools.Add(Tool(IconKind.TurnLeft, "Повернути (Q)", () => game.Rig.Rotate(45f)));
             tools.Add(Tool(IconKind.TurnRight, "Повернути (E)", () => game.Rig.Rotate(-45f)));
             tools.Add(Tool(IconKind.Plus, "Ближче (коліщатко)", () => game.Rig.Zoom(0.8f)));
             tools.Add(Tool(IconKind.Minus, "Далі (коліщатко)", () => game.Rig.Zoom(1.25f)));
             tools.Add(Tool(IconKind.TopView, "Вид згори (T)", game.Rig.ToggleTopView));
             tools.Add(Tool(IconKind.Home, "Початковий вигляд (V)", game.Rig.ResetView));
+            tools.Add(Tool(game.Sound.Muted ? IconKind.SoundOff : IconKind.SoundOn, game.Sound.Muted ? "Увімкнути звук (M)" : "Вимкнути звук (M)", ToggleSound));
             if (game.Phase == Phase.Planning && game.CanReplay) tools.Add(Button("tool-text", "Повтор ходу", null, game.StartReplay));
             tools.Add(Button("tool-text", helpSeen ? "?" : "Як грати", null, ToggleHelp));
             screen.Add(tools);
@@ -357,17 +382,18 @@ namespace Front.Game
             VisualElement cover = Box("cover cover-clear");
             VisualElement card = Box("panel card help");
             card.Add(Text("card-title", "Як грати"));
-            card.Add(Text("body", "Обидва гравці складають план наосліп, потім усе виконується одночасно. Мета: знищити ворожий командний пункт."));
-            HelpRow(card, "Клік", "обрати юніт, потім клітинку для наказу");
-            HelpRow(card, "Правий клік", "скасувати наказ або вибір");
-            HelpRow(card, "1–7, Tab", "обрати юніт або наступний без наказу");
+            card.Add(Text("body", "Обидва гравці складають план наосліп, потім усе виконується одночасно. Мета: знищити ворожий командний пункт, він витримує кілька влучань."));
+            HelpRow(card, "Клік", "обрати юніт, потім місце на карті");
+            HelpRow(card, "Правий клік", "скасувати наказ, зупинити марш");
+            HelpRow(card, "1–9, 0, Tab", "обрати юніт або наступний без наказу");
             HelpRow(card, "Z  X  C", "рух, постріл, засідка");
             HelpRow(card, "Backspace, Esc", "скасувати наказ, зняти вибір");
             HelpRow(card, "Тягнути правою, Q  E", "крутити й нахиляти карту");
             HelpRow(card, "Тягнути лівою, W A S D", "пересувати карту");
             HelpRow(card, "Коліщатко", "ближче або далі");
             HelpRow(card, "T,  V", "вид згори, початковий вигляд");
-            card.Add(Text("body", "Комбо: підсвітіть клітинку дроном і вдарте по ній гаубицею. Снаряд упаде того ж ходу."));
+            HelpRow(card, "M", "увімкнути чи вимкнути звук");
+            card.Add(Text("body help-end", "Юніт сам знаходить шлях: дорогами швидше, лісом, болотом і вгору повільніше. Далекий марш триває кілька ходів і не забирає нових наказів. Комбо: підсвітіть місце дроном і вдарте туди гаубицею. Снаряд упаде того ж ходу."));
             card.Add(Button("primary", "Зрозуміло", "Esc", ToggleHelp));
             cover.Add(card);
             screen.Add(cover);
@@ -438,28 +464,34 @@ namespace Front.Game
             }
 
             Board board = game.State.Board;
-            tooltip.Add(Text("tooltip-title", $"{Texts.Name(cell)} · {Texts.Name(board[cell])}"));
+            tooltip.Add(Text("tooltip-title", $"{Texts.Where(game.State, cell)} · {Texts.Name(board[cell])}{Texts.Level(board.LevelOf(cell))}"));
             tooltip.Add(Text("body", Texts.Explain(board[cell])));
+            if (board.LevelOf(cell) > 0 && board[cell] != Front.Core.Terrain.Mountain) tooltip.Add(Text("body", Texts.ExplainLevel(board.LevelOf(cell))));
             foreach (Unit unit in game.State.Units)
             {
                 if (unit.Position != cell || !unit.IsAlive || !view.IsVisible(unit)) continue;
                 string side = unit.Side == game.Player ? "" : " ворога";
-                string health = unit.Health == Health.Damaged ? ", пошкоджено" : "";
-                tooltip.Add(Text(unit.Side == game.Player ? "tooltip-unit" : "tooltip-unit order-Fire", $"{Texts.Name(unit.Type)}{side}{health}"));
+                string health = unit.Health == Health.Damaged ? $", {Condition(unit)}" : "";
+                tooltip.Add(Text(unit.Side == game.Player ? "tooltip-unit" : "tooltip-unit order-Fire", $"{(unit.Side == game.Player ? game.NameOf(unit) : Texts.Name(unit.Type))}{side}{health}"));
             }
-            if (!view.IsVisible(cell)) tooltip.Add(Text("body fog-note", "Туман: ворога тут не видно"));
+            if (!view.IsVisible(cell)) tooltip.Add(Text("body fog-note", "Ворога тут не видно"));
         }
 
         private string Consequence(Order order)
         {
-            if (order.Type == OrderType.Ambush) return "Вистрілить у першого ворога, який сюди зайде, і зупинить його";
+            if (order.Type == OrderType.Ambush) return "Вистрілить у першого ворога, який зайде сюди або поруч, і зупинить його";
+            if (order.Type == OrderType.Move)
+            {
+                March march = game.Plan.MarchOf(game.Selected, order.Target);
+                return march == null ? null : Texts.Describe(march);
+            }
             if (order.Type != OrderType.Fire) return null;
             if (game.Selected.Type != UnitType.Howitzer) return "Вистрілить після руху. Хто встигне відʼїхати, той уціліє";
             foreach (Order other in game.Plan.Orders)
             {
                 if (other.Type == OrderType.Spot && other.Target == order.Target) return "Дрон підсвічує ціль: снаряд упаде цього ж ходу";
             }
-            return "Снаряд упаде наступного ходу. Підсвітіть клітинку дроном, щоб упав одразу";
+            return "Снаряд упаде наступного ходу. Підсвітіть місце дроном, щоб упав одразу";
         }
 
         // Elements

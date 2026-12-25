@@ -20,6 +20,8 @@ namespace Front.Core
         private readonly Dictionary<int, Order> orders = new Dictionary<int, Order>();
         private readonly HashSet<Cell> spottedByA = new HashSet<Cell>();
         private readonly HashSet<Cell> spottedByB = new HashSet<Cell>();
+        /// <summary>Who could not make the step because of whom.</summary>
+        private readonly Dictionary<int, Unit> blocked = new Dictionary<int, Unit>();
         private TurnStep step;
         private int tick;
 
@@ -57,7 +59,9 @@ namespace Front.Core
             foreach (Order order in plan)
             {
                 orders[order.UnitId] = order;
-                state.Find(order.UnitId).Ambush = order.Type == OrderType.Ambush ? order.Target : (Cell?)null;
+                Unit unit = state.Find(order.UnitId);
+                unit.Ambush = order.Type == OrderType.Ambush ? order.Target : (Cell?)null;
+                unit.Destination = order.Type == OrderType.Move ? order.Target : (Cell?)null;
             }
         }
 
@@ -81,18 +85,13 @@ namespace Front.Core
         private void Movement()
         {
             step = TurnStep.Movement;
-            var paths = new Dictionary<int, Queue<Cell>>();
-            foreach (Unit unit in state.Units)
-            {
-                if (!unit.IsGround || !orders.TryGetValue(unit.Id, out Order order) || order.Type != OrderType.Move) continue;
-                paths[unit.Id] = new Queue<Cell>(OrderRules.GetPath(state.Board, unit, order.Target));
-            }
-
+            Dictionary<int, Queue<Cell>> paths = Marches();
             var spentAmbushes = new HashSet<int>();
             for (tick = 1; paths.Count > 0; tick++)
             {
                 var next = new Dictionary<int, Cell>();
                 foreach (KeyValuePair<int, Queue<Cell>> path in paths) next[path.Key] = path.Value.Peek();
+                blocked.Clear();
 
                 MeetOnBorders(next);
                 while (SettleOneConflict(next)) { }
@@ -101,23 +100,75 @@ namespace Front.Core
                 foreach (Unit unit in state.Units)
                 {
                     if (!paths.ContainsKey(unit.Id)) continue;
-                    if (!unit.IsAlive || !next.TryGetValue(unit.Id, out Cell cell))
+                    if (unit.IsAlive && next.TryGetValue(unit.Id, out Cell cell))
                     {
-                        paths.Remove(unit.Id);
-                        continue;
+                        Emit(TurnEventType.Moved, unit, null, unit.Position, cell);
+                        unit.Position = cell;
+                        unit.CoverUsed = false;
+                        if (unit.Type == UnitType.CommandPost) unit.RevealedOnTurn = state.Turn;
+                        if (unit.Destination == cell) unit.Destination = null;
+                        entered.Add(unit);
+                        paths[unit.Id].Dequeue();
+                        if (paths[unit.Id].Count == 0) paths.Remove(unit.Id);
                     }
-                    Emit(TurnEventType.Moved, unit, null, unit.Position, cell);
-                    unit.Position = cell;
-                    unit.CoverUsed = false;
-                    if (unit.Type == UnitType.CommandPost) unit.RevealedOnTurn = state.Turn;
-                    entered.Add(unit);
-                    paths[unit.Id].Dequeue();
-                    if (paths[unit.Id].Count == 0) paths.Remove(unit.Id);
+                    else if (!unit.IsAlive || !blocked.ContainsKey(unit.Id))
+                    {
+                        // It has met the enemy, so the march is over.
+                        unit.Destination = null;
+                        paths.Remove(unit.Id);
+                    }
                 }
 
-                foreach (Unit stopped in FireAmbushes(entered, spentAmbushes)) paths.Remove(stopped.Id);
+                foreach (Unit stopped in FireAmbushes(entered, spentAmbushes))
+                {
+                    stopped.Destination = null;
+                    paths.Remove(stopped.Id);
+                }
+                GiveUpWaiting(paths, entered.Count == 0);
             }
             tick = 0;
+        }
+
+        /// <summary>Ways of this turn. Every unit gets its own place to stop, so a column does not crowd in one cell.</summary>
+        private Dictionary<int, Queue<Cell>> Marches()
+        {
+            List<Unit> movers = state.Units.FindAll(u => u.IsAlive && u.IsGround && u.Destination != null && u.PinnedOnTurn != state.Turn);
+            var moving = new HashSet<int>(movers.ConvertAll(u => u.Id));
+            var stops = new Dictionary<Side, HashSet<Cell>> { [Side.A] = new HashSet<Cell>(), [Side.B] = new HashSet<Cell>() };
+            foreach (Unit unit in state.Units)
+            {
+                if (unit.IsAlive && unit.IsGround && !moving.Contains(unit.Id)) stops[unit.Side].Add(unit.Position);
+            }
+            var paths = new Dictionary<int, Queue<Cell>>();
+            foreach (Unit unit in movers)
+            {
+                List<Cell> way = Routes.Find(state, unit, unit.Destination.Value, moving);
+                if (way == null)
+                {
+                    unit.Destination = null;
+                    stops[unit.Side].Add(unit.Position);
+                    continue;
+                }
+                int count = Routes.CellsPerTurn(state.Board, unit, way);
+                while (count > 0 && stops[unit.Side].Contains(way[count - 1])) count--;
+                stops[unit.Side].Add(count > 0 ? way[count - 1] : unit.Position);
+                if (count > 0) paths[unit.Id] = new Queue<Cell>(way.GetRange(0, count));
+                // The place it was sent to is taken, and it stands as near as it can.
+                else if (way.Count == 1) unit.Destination = null;
+            }
+            return paths;
+        }
+
+        /// <summary>A unit waits for an ally that still moves. It stops for this turn behind one that stands, or when nobody moves any more.</summary>
+        private void GiveUpWaiting(Dictionary<int, Queue<Cell>> paths, bool jam)
+        {
+            foreach (Unit unit in state.Units)
+            {
+                if (!paths.ContainsKey(unit.Id) || !blocked.TryGetValue(unit.Id, out Unit by)) continue;
+                if (!jam && paths.ContainsKey(by.Id)) continue;
+                Emit(TurnEventType.MoveBlocked, unit, by, unit.Position, paths[unit.Id].Peek());
+                paths.Remove(unit.Id);
+            }
         }
 
         /// <summary>Enemies swapping cells meet on the border between them.</summary>
@@ -145,7 +196,7 @@ namespace Front.Core
                     u.IsAlive && u.IsGround && u.Position == cell && !next.ContainsKey(u.Id));
                 if (standing != null)
                 {
-                    if (standing.Side == mover.Side) Block(mover, standing, cell, next);
+                    if (standing.Side == mover.Side) Block(mover, standing, next);
                     else Collide(mover, standing, cell, next);
                     return true;
                 }
@@ -154,7 +205,7 @@ namespace Front.Core
                     u != mover && u.IsAlive && next.TryGetValue(u.Id, out Cell other) && other == cell);
                 if (rival != null)
                 {
-                    if (rival.Side == mover.Side) Block(rival, mover, cell, next);
+                    if (rival.Side == mover.Side) Block(rival, mover, next);
                     else Collide(mover, rival, cell, next);
                     return true;
                 }
@@ -162,10 +213,10 @@ namespace Front.Core
             return false;
         }
 
-        private void Block(Unit unit, Unit by, Cell cell, Dictionary<int, Cell> next)
+        private void Block(Unit unit, Unit by, Dictionary<int, Cell> next)
         {
             next.Remove(unit.Id);
-            Emit(TurnEventType.MoveBlocked, unit, by, unit.Position, cell);
+            blocked[unit.Id] = by;
         }
 
         private void Collide(Unit first, Unit second, Cell cell, Dictionary<int, Cell> next)
@@ -184,8 +235,13 @@ namespace Front.Core
             foreach (Unit shooter in state.Units)
             {
                 if (!shooter.IsAlive || shooter.Ambush == null || spent.Contains(shooter.Id)) continue;
-                Unit target = entered.Find(u => u.IsAlive && u.Side != shooter.Side && u.Position == shooter.Ambush.Value);
-                if (target == null || FireLine.FindTarget(state, shooter, target.Position) != target) continue;
+                Unit target = null;
+                foreach (Unit unit in entered)
+                {
+                    if (unit.IsAlive && unit.Side != shooter.Side && unit.Position.DistanceTo(shooter.Ambush.Value) <= 1
+                        && FireLine.Reaches(state.Board, shooter, unit.Position) && (target == null || unit.Position == shooter.Ambush.Value)) target = unit;
+                }
+                if (target == null) continue;
                 spent.Add(shooter.Id);
                 Emit(TurnEventType.AmbushFired, shooter, target, shooter.Position, target.Position);
                 hits.Add(MakeHit(shooter, target));
@@ -240,7 +296,7 @@ namespace Front.Core
 
             foreach (Shell shell in landing)
             {
-                if (state.Board[shell.Target] != Terrain.City) continue;
+                if (state.Board[shell.Target] != Terrain.City && state.Board[shell.Target] != Terrain.Village) continue;
                 state.Board[shell.Target] = Terrain.Ruins;
                 Emit(TurnEventType.CityRuined, null, null, shell.Target, shell.Target);
             }
@@ -284,7 +340,7 @@ namespace Front.Core
                 if (!target.IsAlive) continue;
 
                 bool infantry = target.Type == UnitType.Infantry;
-                if (infantry && state.Board[target.Position] == Terrain.City && !target.CoverUsed)
+                if (infantry && Rules.GivesCover(state.Board[target.Position]) && !target.CoverUsed)
                 {
                     target.CoverUsed = true;
                     Emit(TurnEventType.CoverAbsorbed, target, hit.Attacker, target.Position, target.Position);
@@ -302,7 +358,15 @@ namespace Front.Core
 
         private void Harm(Unit unit, Unit by, int levels)
         {
-            unit.Health = (Health)Math.Min((int)Health.Destroyed, (int)unit.Health + levels);
+            if (unit.Type == UnitType.CommandPost)
+            {
+                unit.HitsTaken = Math.Min(Rules.CommandPostStrength, unit.HitsTaken + levels);
+                unit.Health = unit.HitsTaken < Rules.CommandPostStrength ? Health.Damaged : Health.Destroyed;
+            }
+            else
+            {
+                unit.Health = (Health)Math.Min((int)Health.Destroyed, (int)unit.Health + levels);
+            }
             if (!unit.IsAlive) unit.Ambush = null;
             Emit(unit.IsAlive ? TurnEventType.Damaged : TurnEventType.Destroyed, unit, by, unit.Position, unit.Position);
         }

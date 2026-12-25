@@ -5,7 +5,7 @@ using UnityEngine.UIElements;
 
 namespace Front.Game
 {
-    /// <summary>Signs that float over the board: units, remembered enemies, cell names and battle results.</summary>
+    /// <summary>Signs that float over the board: units, remembered enemies, names of places and battle results.</summary>
     public sealed class WorldLabels : VisualElement
     {
         private const float PopupSeconds = 1.3f;
@@ -27,8 +27,8 @@ namespace Front.Game
         private readonly BattleView view;
         private readonly Dictionary<int, Badge> badges = new Dictionary<int, Badge>();
         private readonly Dictionary<int, Label> ghosts = new Dictionary<int, Label>();
-        private readonly List<Label> columns = new List<Label>();
-        private readonly List<Label> rows = new List<Label>();
+        private readonly List<Label> places = new List<Label>();
+        private List<Place> map;
         private readonly List<Popup> popups = new List<Popup>();
 
         public WorldLabels(DuelGame game, BattleView view)
@@ -37,11 +37,16 @@ namespace Front.Game
             this.view = view;
             pickingMode = PickingMode.Ignore;
             AddToClassList("world");
-            for (int i = 0; i < Rules.BoardSize; i++)
-            {
-                columns.Add(NewLabel("coordinate", ((char)('A' + i)).ToString()));
-                rows.Add(NewLabel("coordinate", (i + 1).ToString()));
-            }
+        }
+
+        /// <summary>Signs that belong to the map. Another match may be played on another one.</summary>
+        private void NameMap(GameState state)
+        {
+            map = state.Places;
+            foreach (Label label in places) label.RemoveFromHierarchy();
+            places.Clear();
+            foreach (Place place in map) places.Add(NewLabel("place", place.Name));
+            foreach (Label label in places) label.SendToBack();
         }
 
         public void ShowPopup(Vector3 position, string caption, Tone tone)
@@ -54,12 +59,8 @@ namespace Front.Game
         public void Refresh()
         {
             if (panel == null || view.Shown == null) return;
-            float near = game.Player == Side.A ? -0.55f : Rules.BoardSize + 0.55f;
-            for (int i = 0; i < Rules.BoardSize; i++)
-            {
-                Pin(columns[i], new Vector3(i + 0.5f, 0f, near));
-                Pin(rows[i], new Vector3(near, 0f, i + 0.5f));
-            }
+            if (map != view.Shown.Places) NameMap(view.Shown);
+            for (int i = 0; i < places.Count; i++) Pin(places[i], BoardView.Surface(map[i].Cell) + Vector3.up * 1.5f);
             foreach (Unit unit in view.Shown.Units) RefreshBadge(unit);
             foreach (Unit unit in view.Shown.Units) RefreshGhost(unit);
             RefreshPopups();
@@ -85,7 +86,7 @@ namespace Front.Game
             bool planning = game.Phase == Phase.Planning && unit.Side == game.Player;
             badge.Root.EnableInClassList("badge-selected", planning && game.Selected?.Id == unit.Id);
             badge.Root.EnableInClassList("badge-ordered", planning && game.Plan.TryGet(unit.Id, out _));
-            Pin(badge.Root, view.PositionOf(unit) + Vector3.up * (unit.IsGround ? 0.95f : 0.45f));
+            Pin(badge.Root, view.PositionOf(unit) + Vector3.up * (unit.IsGround ? 0.62f : 0.32f));
         }
 
         private void RefreshGhost(Unit unit)
@@ -102,7 +103,7 @@ namespace Front.Game
             if (!shown) return;
             string caption = $"{Texts.Name(unit.Type)}?\nхід {memory.Turn}";
             if (ghost.text != caption) ghost.text = caption;
-            Pin(ghost, BoardView.Center(memory.Cell));
+            Pin(ghost, BoardView.Surface(memory.Cell));
         }
 
         private void RefreshPopups()

@@ -9,8 +9,8 @@ namespace Front.Core
             {
                 if (unit.Side != side || !unit.IsAlive) continue;
                 int range = Rules.SightRange(unit.Type);
-                if (state.Board[unit.Position] == Terrain.Hill && unit.IsGround) range += Rules.HillSightBonus;
-                if (unit.Position.DistanceTo(cell) <= range) return true;
+                if (unit.IsGround) range += state.Board.LevelOf(unit.Position);
+                if (unit.Position.Within(cell, range)) return true;
             }
             return false;
         }

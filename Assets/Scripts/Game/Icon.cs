@@ -9,7 +9,8 @@ namespace Front.Game
     {
         Infantry, Tank, Howitzer, Drone, CommandPost,
         Move, Fire, Ambush, Spot, Cancel,
-        TurnLeft, TurnRight, Plus, Minus, TopView, Home
+        TurnLeft, TurnRight, Plus, Minus, TopView, Home, SoundOn, SoundOff,
+        Menu, Play, Folder, Gear, Puzzle, Info, Power, Down
     }
 
     /// <summary>A line icon on a 24x24 grid. Over a side mark it is a unit sign: a square is ours, a diamond is theirs.</summary>
@@ -106,6 +107,18 @@ namespace Front.Game
                     Line(p, 6f, 3f, 6f, 21f);
                     Polygon(p, true, 6f, 4f, 20f, 8f, 6f, 13f);
                     break;
+                case IconKind.SoundOn:
+                case IconKind.SoundOff:
+                    Polygon(p, true, 3f, 9f, 7f, 9f, 12f, 4f, 12f, 20f, 7f, 15f, 3f, 15f);
+                    if (kind == IconKind.SoundOff)
+                    {
+                        Line(p, 16f, 9f, 22f, 15f);
+                        Line(p, 22f, 9f, 16f, 15f);
+                        break;
+                    }
+                    Line(p, 16f, 9f, 17.5f, 12f, 16f, 15f);
+                    Line(p, 19.5f, 6f, 22f, 12f, 19.5f, 18f);
+                    break;
                 case IconKind.Move:
                     Line(p, 4f, 12f, 19f, 12f);
                     Line(p, 13f, 6f, 19f, 12f, 13f, 18f);
@@ -156,6 +169,49 @@ namespace Front.Game
                 case IconKind.Home:
                     Line(p, 3f, 12f, 12f, 4f, 21f, 12f);
                     Line(p, 6f, 11f, 6f, 20f, 18f, 20f, 18f, 11f);
+                    break;
+                case IconKind.Menu:
+                    Line(p, 4f, 6f, 20f, 6f);
+                    Line(p, 4f, 12f, 20f, 12f);
+                    Line(p, 4f, 18f, 20f, 18f);
+                    break;
+                case IconKind.Play:
+                    Polygon(p, true, 5f, 3f, 21f, 12f, 5f, 21f);
+                    break;
+                case IconKind.Folder:
+                    Polygon(p, false, 3f, 19f, 3f, 5f, 9f, 5f, 11f, 8f, 19f, 8f, 19f, 11f);
+                    Polygon(p, true, 3f, 20f, 7f, 11.5f, 23f, 11.5f, 19f, 20f);
+                    break;
+                case IconKind.Gear:
+                    p.lineWidth = 4.6f * unit;
+                    Circle(p, 12f, 12f, 5.6f, false);
+                    p.lineCap = LineCap.Butt;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float x = Mathf.Cos(i * Mathf.PI / 4f), y = Mathf.Sin(i * Mathf.PI / 4f);
+                        Line(p, 12f + x * 7f, 12f + y * 7f, 12f + x * 11f, 12f + y * 11f);
+                    }
+                    break;
+                case IconKind.Puzzle:
+                    Polygon(p, true, 3f, 8f, 17f, 8f, 17f, 21f, 3f, 21f);
+                    Circle(p, 10f, 5.5f, 3.2f, true);
+                    Circle(p, 19.5f, 14.5f, 3.2f, true);
+                    break;
+                case IconKind.Info:
+                    p.lineWidth = 2.6f * unit;
+                    Circle(p, 12f, 12f, 9.5f, false);
+                    Line(p, 12f, 11.5f, 12f, 17f);
+                    Circle(p, 12f, 7.2f, 1.6f, true);
+                    break;
+                case IconKind.Power:
+                    p.lineWidth = 2.6f * unit;
+                    p.BeginPath();
+                    p.Arc(Point(12f, 13f), 8.5f * unit, -50f, 230f);
+                    p.Stroke();
+                    Line(p, 12f, 2.5f, 12f, 12f);
+                    break;
+                case IconKind.Down:
+                    Line(p, 5f, 9f, 12f, 16f, 19f, 9f);
                     break;
                 default:
                     throw new ArgumentOutOfRangeException();

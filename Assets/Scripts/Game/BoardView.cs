@@ -2,165 +2,126 @@ using System;
 using System.Collections.Generic;
 using Front.Core;
 using UnityEngine;
-using Terrain = Front.Core.Terrain;
 
 namespace Front.Game
 {
-    /// <summary>The ground: terrain, fog of war and coloured cells.</summary>
+    /// <summary>What the player sees on the land: the fog of war, the area an order can reach and the cursor.</summary>
     public sealed class BoardView
     {
-        private sealed class CellView
-        {
-            public Terrain Terrain;
-            public GameObject Root;
-            public Renderer[] Parts;
-            public Color[] Colors;
-            public bool? Fogged;
-            public Renderer Overlay;
-        }
-
         private readonly ModelKit kit;
         private readonly Transform root;
-        private readonly CellView[,] cells;
-        private readonly Renderer cursor;
+        private readonly Landscape landscape;
+        private const int AreaPixels = 10;
+        private static readonly int AreaMap = Shader.PropertyToID("_FrontArea"), AreaColor = Shader.PropertyToID("_FrontAreaColor");
 
-        public BoardView(ModelKit kit, Transform root, Board board)
+        private readonly int width, height;
+        private readonly Texture2D area;
+        private readonly byte[] areaPixels;
+        private readonly MeshFilter cursor;
+        private const float CursorSize = 0.4f;
+
+        public BoardView(ModelKit kit, Transform root, Landscape landscape, Board board)
         {
             this.kit = kit;
             this.root = root;
-            cells = new CellView[board.Width, board.Height];
-            var size = new Vector3(board.Width + 0.7f, 0.4f, board.Height + 0.7f);
-            kit.Shape(PrimitiveType.Cube, root, new Vector3(board.Width / 2f, -0.62f, board.Height / 2f), size, Palette.Slab);
-            cursor = kit.Overlay(root, Vector3.zero, 1f, Highlight.Hover, true);
+            this.landscape = landscape;
+            width = board.Width;
+            height = board.Height;
+            area = new Texture2D(width * AreaPixels, height * AreaPixels, TextureFormat.RG16, false, true) { wrapMode = TextureWrapMode.Clamp };
+            areaPixels = new byte[area.width * area.height * 2];
+            Shader.SetGlobalTexture(AreaMap, area);
+            Shader.SetGlobalColor(AreaColor, Color.clear);
+            cursor = kit.Overlay(root, Surface(new Cell(0, 0)), CursorSize * Relief.CellSize, Highlight.Hover);
             cursor.gameObject.SetActive(false);
         }
 
-        public static Vector3 Center(Cell cell) => new Vector3(cell.X + 0.5f, 0f, cell.Y + 0.5f);
+        /// <summary>The middle of a cell, on the ground, a bridge or the water.</summary>
+        public static Vector3 Surface(Cell cell) => OnSurface(new Vector3((cell.X + 0.5f) * Relief.CellSize, 0f, (cell.Y + 0.5f) * Relief.CellSize));
 
-        public static float GroundHeight(Terrain terrain)
+        public static Vector3 OnSurface(Vector3 point) => new Vector3(point.x, Relief.Current.Surface(point.x, point.z), point.z);
+
+        public static Cell CellAt(Vector3 point) => new Cell(Mathf.FloorToInt(point.x / Relief.CellSize), Mathf.FloorToInt(point.z / Relief.CellSize));
+
+        /// <summary>The point where a ray meets the land.</summary>
+        public static bool Hit(Ray ray, out Vector3 point)
         {
-            switch (terrain)
+            const float step = 0.1f, highest = 14f;
+            point = ray.origin;
+            if (ray.direction.y >= -0.01f) return false;
+            float distance = Mathf.Max(0f, (highest - ray.origin.y) / ray.direction.y);
+            float last = (Relief.WaterLevel - 0.5f - ray.origin.y) / ray.direction.y;
+            for (; distance < last; distance += step)
             {
-                case Terrain.Hill: return 0.3f;
-                case Terrain.River: return -0.14f;
-                default: return 0f;
+                point = ray.GetPoint(distance);
+                if (Relief.Current.Outside(point.x, point.z) > 0f) continue;
+                if (point.y <= Relief.Current.Surface(point.x, point.z)) return true;
             }
+            return false;
         }
 
-        public static Vector3 Surface(Board board, Cell cell) => Center(cell) + Vector3.up * GroundHeight(board[cell]);
+        public void Refresh(Board board, Func<Cell, bool> isVisible) => landscape.Refresh(board, isVisible);
 
-        public void Refresh(Board board, Func<Cell, bool> isVisible)
+        /// <summary>Marks an area with a soft line around it. The land shaders draw it from a small blurred map, so no squares are seen.</summary>
+        /// <param name="dangerous">Places where the shot would hit an ally.</param>
+        public void SetArea(Highlight kind, ICollection<Cell> cells, ICollection<Cell> dangerous)
         {
-            for (int y = 0; y < board.Height; y++)
+            Color color = Palette.Of(kind).linear;
+            color.a = cells.Count > 0 ? 1f : 0f;
+            Shader.SetGlobalColor(AreaColor, color);
+            if (cells.Count == 0) return;
+            float[] reached = Blurred(cells), risky = dangerous.Count > 0 ? Blurred(dangerous) : null;
+            for (int i = 0; i < reached.Length; i++)
             {
-                for (int x = 0; x < board.Width; x++)
+                areaPixels[i * 2] = (byte)(reached[i] * 255f + 0.5f);
+                areaPixels[i * 2 + 1] = risky == null ? (byte)0 : (byte)(risky[i] * 255f + 0.5f);
+            }
+            area.SetPixelData(areaPixels, 0);
+            area.Apply(false);
+        }
+
+        private float[] Blurred(ICollection<Cell> cells)
+        {
+            int wide = area.width, high = area.height;
+            var map = new float[wide * high];
+            foreach (Cell cell in cells)
+            {
+                for (int y = cell.Y * AreaPixels; y < (cell.Y + 1) * AreaPixels; y++)
                 {
-                    var cell = new Cell(x, y);
-                    if (cells[x, y] == null || cells[x, y].Terrain != board[cell]) Rebuild(board, cell);
-                    SetFogged(cells[x, y], !isVisible(cell));
+                    for (int x = cell.X * AreaPixels; x < (cell.X + 1) * AreaPixels; x++) map[y * wide + x] = 1f;
+                }
+            }
+            var other = new float[map.Length];
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Smear(map, other, wide, high, 1, wide);
+                Smear(other, map, high, wide, wide, 1);
+            }
+            return map;
+        }
+
+        /// <summary>A running average along every line. Beyond the board there is nothing to reach.</summary>
+        private static void Smear(float[] from, float[] to, int length, int lines, int step, int next)
+        {
+            const int radius = 4;
+            for (int line = 0; line < lines; line++)
+            {
+                float sum = 0f;
+                for (int i = 0; i < radius; i++) sum += from[line * next + i * step];
+                for (int i = 0; i < length; i++)
+                {
+                    if (i + radius < length) sum += from[line * next + (i + radius) * step];
+                    if (i - radius - 1 >= 0) sum -= from[line * next + (i - radius - 1) * step];
+                    to[line * next + i * step] = sum / (2 * radius + 1);
                 }
             }
         }
 
-        public void SetHighlights(Board board, IReadOnlyDictionary<Cell, Highlight> highlights)
-        {
-            for (int y = 0; y < board.Height; y++)
-            {
-                for (int x = 0; x < board.Width; x++)
-                {
-                    var cell = new Cell(x, y);
-                    CellView view = cells[x, y];
-                    bool lit = highlights != null && highlights.ContainsKey(cell);
-                    if (lit && view.Overlay == null)
-                    {
-                        view.Overlay = kit.Overlay(root, Surface(board, cell) + Vector3.up * 0.02f, 0.94f, highlights[cell], false);
-                    }
-                    if (view.Overlay == null) continue;
-                    view.Overlay.gameObject.SetActive(lit);
-                    if (lit) view.Overlay.sharedMaterial = kit.OverlayMaterial(highlights[cell], false);
-                }
-            }
-        }
-
-        public void SetCursor(Board board, Cell? cell, Highlight highlight)
+        public void SetCursor(Cell? cell, Highlight highlight)
         {
             cursor.gameObject.SetActive(cell != null);
             if (cell == null) return;
-            cursor.transform.localPosition = Surface(board, cell.Value) + Vector3.up * 0.04f;
-            cursor.sharedMaterial = kit.OverlayMaterial(highlight, true);
-        }
-
-        private void SetFogged(CellView view, bool fogged)
-        {
-            if (view.Fogged == fogged) return;
-            view.Fogged = fogged;
-            for (int i = 0; i < view.Parts.Length; i++)
-            {
-                view.Parts[i].sharedMaterial = kit.Solid(fogged ? Palette.Fogged(view.Colors[i]) : view.Colors[i]);
-            }
-        }
-
-        private void Rebuild(Board board, Cell cell)
-        {
-            CellView old = cells[cell.X, cell.Y];
-            if (old != null) UnityEngine.Object.Destroy(old.Root);
-
-            Terrain terrain = board[cell];
-            var view = new CellView { Terrain = terrain, Root = new GameObject($"{Texts.Name(cell)} {terrain}"), Overlay = old?.Overlay };
-            Transform parent = view.Root.transform;
-            parent.SetParent(root, false);
-            parent.localPosition = Center(cell);
-
-            // Neighbouring cells differ slightly, which shows the grid without drawing it everywhere.
-            float shade = (cell.X + cell.Y) % 2 == 0 ? 1f : 0.93f;
-            Color ground = Palette.Of(terrain) * shade;
-            ground.a = 1f;
-            float height = GroundHeight(terrain);
-            kit.Shape(PrimitiveType.Cube, parent, Vector3.up * (height - 0.25f), new Vector3(0.98f, 0.5f, 0.98f), ground);
-            Decorate(parent, terrain, new System.Random(cell.X * 31 + cell.Y * 17));
-
-            view.Parts = view.Root.GetComponentsInChildren<Renderer>();
-            view.Colors = Array.ConvertAll(view.Parts, part => part.sharedMaterial.color);
-            cells[cell.X, cell.Y] = view;
-        }
-
-        /// <summary>Details stay near the corners, so that a unit fits in the middle.</summary>
-        private void Decorate(Transform parent, Terrain terrain, System.Random random)
-        {
-            if (terrain == Terrain.Bridge)
-            {
-                kit.Shape(PrimitiveType.Cube, parent, new Vector3(-0.45f, 0.09f, 0f), new Vector3(0.06f, 0.16f, 0.98f), Palette.Bark);
-                kit.Shape(PrimitiveType.Cube, parent, new Vector3(0.45f, 0.09f, 0f), new Vector3(0.06f, 0.16f, 0.98f), Palette.Bark);
-                return;
-            }
-
-            for (int i = 0; i < 4; i++)
-            {
-                float jitter = (float)random.NextDouble();
-                var corner = new Vector3(i % 2 == 0 ? -0.34f : 0.34f, 0f, i < 2 ? -0.34f : 0.34f);
-                corner += new Vector3(jitter - 0.5f, 0f, (float)random.NextDouble() - 0.5f) * 0.08f;
-                switch (terrain)
-                {
-                    case Terrain.Forest:
-                        float size = 0.8f + 0.4f * jitter;
-                        Color leaves = Color.Lerp(Palette.Leaves, Palette.Of(Terrain.Forest), Mathf.Round(jitter * 3f) / 9f);
-                        kit.Shape(PrimitiveType.Cylinder, parent, corner + Vector3.up * 0.07f, new Vector3(0.06f, 0.07f, 0.06f), Palette.Bark);
-                        kit.Cone(7, parent, corner + Vector3.up * 0.12f, new Vector3(0.36f, 0.36f, 0.36f) * size, leaves);
-                        kit.Cone(7, parent, corner + Vector3.up * (0.12f + 0.2f * size), new Vector3(0.27f, 0.34f, 0.27f) * size, leaves);
-                        break;
-                    case Terrain.City:
-                        float height = 0.18f + 0.2f * jitter;
-                        kit.Shape(PrimitiveType.Cube, parent, corner + Vector3.up * height / 2f, new Vector3(0.24f, height, 0.24f), Palette.Wall);
-                        // A four-sided cone is measured across its corners, hence the factor.
-                        kit.Cone(4, parent, corner + Vector3.up * height, new Vector3(0.28f * 1.41f, 0.16f, 0.28f * 1.41f), Palette.Roof);
-                        break;
-                    case Terrain.Ruins:
-                        GameObject rubble = kit.Shape(PrimitiveType.Cube, parent, corner + Vector3.up * 0.06f,
-                            new Vector3(0.24f, 0.08f + 0.12f * jitter, 0.12f), i % 2 == 0 ? Palette.Soot : Palette.Wall * 0.6f);
-                        rubble.transform.localRotation = Quaternion.Euler(0f, jitter * 90f, jitter * 20f);
-                        break;
-                }
-            }
+            kit.Drape(cursor, Surface(cell.Value), CursorSize * Relief.CellSize);
+            cursor.GetComponent<Renderer>().sharedMaterial = kit.RingMaterial(highlight);
         }
     }
 }

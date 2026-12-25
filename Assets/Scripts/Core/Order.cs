@@ -2,14 +2,16 @@ namespace Front.Core
 {
     public enum OrderType
     {
-        /// <summary>Drive or walk in a straight line to the target cell.</summary>
+        /// <summary>Go to the target by the best way, for several turns if it is far.</summary>
         Move,
         /// <summary>Direct fire, or a howitzer shell at the target cell.</summary>
         Fire,
-        /// <summary>Stay put and shoot the first enemy that enters the target cell.</summary>
+        /// <summary>Stay put and shoot the first enemy that comes to the target cell or next to it.</summary>
         Ambush,
         /// <summary>Drone only: fly to the target cell and light it up for artillery.</summary>
-        Spot
+        Spot,
+        /// <summary>Forget the long march and stay. It does not count as an order.</summary>
+        Halt
     }
 
     public readonly struct Order

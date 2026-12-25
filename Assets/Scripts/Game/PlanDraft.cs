@@ -18,6 +18,9 @@ namespace Front.Game
 
         public IReadOnlyList<Order> Orders => orders;
 
+        /// <summary>Orders that count towards the limit of a turn.</summary>
+        public int Spent => orders.FindAll(o => o.Type != OrderType.Halt).Count;
+
         public bool TryGet(int unitId, out Order order)
         {
             int index = orders.FindIndex(o => o.UnitId == unitId);
@@ -34,35 +37,35 @@ namespace Front.Game
             return error;
         }
 
-        /// <summary>Removing a move can leave an ally heading into the cell, so such moves are removed too.</summary>
-        public void Cancel(int unitId)
+        public void Cancel(int unitId) => orders.RemoveAll(o => o.UnitId == unitId);
+
+        /// <summary>The way of a unit if the rest of the plan is carried out.</summary>
+        public March MarchOf(Unit unit, Cell target)
         {
-            orders.RemoveAll(o => o.UnitId == unitId);
-            while (OrderRules.CheckPlan(state, side, orders) != OrderError.None)
+            GameState planned = state.Clone();
+            foreach (Order order in orders)
             {
-                orders.RemoveAt(orders.FindLastIndex(o => o.Type == OrderType.Move));
+                planned.Find(order.UnitId).Destination = order.Type == OrderType.Move ? order.Target : (Cell?)null;
             }
+            return March.Plan(planned, planned.Find(unit.Id), target);
         }
 
-        public List<Cell> Targets(Unit unit, OrderType type) =>
-            OrderRules.LegalTargets(state, unit, type).FindAll(cell =>
-                OrderRules.CheckPlan(state, side, With(new Order(unit.Id, type, cell))) != OrderError.AllyInTheWay);
-
-        /// <summary>Whether the shot can hit an own unit, judging by this plan. Enemy units are left out on purpose.</summary>
-        public bool EndangersAllies(Order order)
+        /// <summary>Where the own units stand when the shells fall, judging by this plan.</summary>
+        public HashSet<Cell> OwnPlaces()
         {
-            if (order.Type != OrderType.Fire) return false;
-            GameState own = state.Clone();
-            own.Units.RemoveAll(u => u.Side != side);
-            foreach (Order move in orders)
+            var places = new HashSet<Cell>();
+            foreach (Unit unit in state.Units)
             {
-                if (move.Type == OrderType.Move) own.Find(move.UnitId).Position = move.Target;
+                if (unit.Side != side || !unit.IsAlive || !unit.IsGround) continue;
+                Cell? goal = TryGet(unit.Id, out Order order) ? order.Type == OrderType.Move ? order.Target : (Cell?)null : unit.Destination;
+                places.Add(goal == null || unit.PinnedOnTurn == state.Turn ? unit.Position : MarchOf(unit, goal.Value)?.AfterThisTurn ?? unit.Position);
             }
-            Unit shooter = own.Find(order.UnitId);
-            return shooter.Type == UnitType.Howitzer
-                ? own.GroundUnitAt(order.Target) != null
-                : FireLine.FindTarget(own, shooter, order.Target) != null;
+            return places;
         }
+
+        /// <summary>Whether a shell can hit an own unit. Direct fire never does.</summary>
+        public bool EndangersAllies(Order order) =>
+            order.Type == OrderType.Fire && state.Find(order.UnitId).Type == UnitType.Howitzer && OwnPlaces().Contains(order.Target);
 
         private List<Order> With(Order order)
         {
